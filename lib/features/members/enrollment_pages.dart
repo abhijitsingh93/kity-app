@@ -1,0 +1,393 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/database/app_database.dart';
+import '../../core/domain/money.dart';
+import '../kitties/kitty_model.dart';
+import '../kitties/kitty_repository.dart';
+import 'enrollment_repository.dart';
+import 'member_model.dart';
+import 'member_repository.dart';
+
+class EnrollmentFormPage extends StatefulWidget {
+  const EnrollmentFormPage({required this.database, super.key});
+
+  final AppDatabase database;
+
+  @override
+  State<EnrollmentFormPage> createState() => _EnrollmentFormPageState();
+}
+
+class _EnrollmentFormPageState extends State<EnrollmentFormPage> {
+  final _formKey = GlobalKey<FormState>();
+  late final Future<List<KittyRecord>> _kitties;
+  late final Future<List<MemberRecord>> _members;
+  final _slotNumber = TextEditingController(text: '1');
+  final List<_HolderDraft> _holders = [_HolderDraft()];
+  String? _kittyId;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _kitties = KittyRepository(widget.database).getAll();
+    _members = MemberRepository(widget.database).getAll();
+  }
+
+  @override
+  void dispose() {
+    _slotNumber.dispose();
+    for (final holder in _holders) {
+      holder.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _save(List<MemberRecord> members) async {
+    if (!_formKey.currentState!.validate()) {
+      return;
+    }
+    final kittyId = _kittyId;
+    final slotNumber = int.tryParse(_slotNumber.text.trim());
+    if (kittyId == null || slotNumber == null) {
+      return;
+    }
+    final holders = <SlotHolderInput>[];
+    for (final holder in _holders) {
+      final memberId = holder.memberId;
+      final share = _parseShareBasisPoints(holder.share.text);
+      if (memberId == null || share == null) {
+        return;
+      }
+      holders.add(SlotHolderInput(memberId: memberId, shareBasisPoints: share));
+    }
+
+    setState(() => _saving = true);
+    try {
+      await EnrollmentRepository(
+        widget.database,
+      ).createSlot(kittyId: kittyId, slotNumber: slotNumber, holders: holders);
+      if (mounted) {
+        Navigator.of(context).pop(true);
+      }
+    } on ArgumentError catch (error) {
+      if (mounted) {
+        setState(() => _saving = false);
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(error.message.toString())));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Enroll a slot')),
+      body: FutureBuilder<List<KittyRecord>>(
+        future: _kitties,
+        builder: (context, kittySnapshot) {
+          if (kittySnapshot.hasError) {
+            return _ErrorMessage(error: kittySnapshot.error!);
+          }
+          if (!kittySnapshot.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (kittySnapshot.data!.isEmpty) {
+            return const Center(
+              child: Text('Create a kitty before enrolling.'),
+            );
+          }
+          _kittyId ??= kittySnapshot.data!.first.id;
+          return FutureBuilder<List<MemberRecord>>(
+            future: _members,
+            builder: (context, memberSnapshot) {
+              if (memberSnapshot.hasError) {
+                return _ErrorMessage(error: memberSnapshot.error!);
+              }
+              if (!memberSnapshot.hasData) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              final members = memberSnapshot.data!;
+              if (members.isEmpty) {
+                return const Center(
+                  child: Text('Add a member before creating an enrollment.'),
+                );
+              }
+              return Form(
+                key: _formKey,
+                child: ListView(
+                  padding: const EdgeInsets.all(20),
+                  children: [
+                    DropdownButtonFormField<String>(
+                      initialValue: _kittyId,
+                      decoration: const InputDecoration(
+                        labelText: 'Kitty',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: kittySnapshot.data!
+                          .map(
+                            (kitty) => DropdownMenuItem(
+                              value: kitty.id,
+                              child: Text(kitty.name),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: _saving
+                          ? null
+                          : (value) => setState(() => _kittyId = value),
+                    ),
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: _slotNumber,
+                      decoration: const InputDecoration(
+                        labelText: 'Slot / ticket number',
+                        border: OutlineInputBorder(),
+                      ),
+                      keyboardType: TextInputType.number,
+                      validator: (value) {
+                        final number = int.tryParse(value?.trim() ?? '');
+                        return number == null || number < 1
+                            ? 'Enter a positive slot number.'
+                            : null;
+                      },
+                    ),
+                    const SizedBox(height: 24),
+                    Text(
+                      'Slot holders',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 12),
+                    for (var index = 0; index < _holders.length; index++)
+                      _holderFields(index, members),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: _saving
+                            ? null
+                            : () =>
+                                  setState(() => _holders.add(_HolderDraft())),
+                        icon: const Icon(Icons.person_add_alt_1),
+                        label: const Text('Add another holder'),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    _InstallmentPreview(
+                      database: widget.database,
+                      kittyId: _kittyId,
+                      holders: _holders,
+                      members: members,
+                    ),
+                    const SizedBox(height: 20),
+                    FilledButton(
+                      onPressed: _saving ? null : () => _save(members),
+                      child: const Text('Create slot'),
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _holderFields(int index, List<MemberRecord> members) {
+    final holder = _holders[index];
+    final availableMembers = members
+        .where(
+          (member) =>
+              member.id == holder.memberId ||
+              !_holders.any((other) => other.memberId == member.id),
+        )
+        .toList(growable: false);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            flex: 3,
+            child: DropdownButtonFormField<String>(
+              initialValue: holder.memberId,
+              decoration: InputDecoration(
+                labelText: 'Holder ${index + 1}',
+                border: const OutlineInputBorder(),
+              ),
+              items: availableMembers
+                  .map(
+                    (member) => DropdownMenuItem(
+                      value: member.id,
+                      child: Text(member.name),
+                    ),
+                  )
+                  .toList(),
+              validator: (value) => value == null ? 'Select a member.' : null,
+              onChanged: _saving
+                  ? null
+                  : (value) => setState(() => holder.memberId = value),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            flex: 2,
+            child: TextFormField(
+              controller: holder.share,
+              decoration: const InputDecoration(
+                labelText: 'Share %',
+                border: OutlineInputBorder(),
+              ),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              validator: (value) {
+                final share = _parseShareBasisPoints(value ?? '');
+                return share == null || share <= 0 || share > 10000
+                    ? 'Enter 0–100%.'
+                    : null;
+              },
+            ),
+          ),
+          if (_holders.length > 1)
+            IconButton(
+              tooltip: 'Remove holder',
+              onPressed: _saving
+                  ? null
+                  : () {
+                      setState(() => _holders.removeAt(index));
+                      holder.dispose();
+                    },
+              icon: const Icon(Icons.remove_circle_outline),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _InstallmentPreview extends StatelessWidget {
+  const _InstallmentPreview({
+    required this.database,
+    required this.kittyId,
+    required this.holders,
+    required this.members,
+  });
+
+  final AppDatabase database;
+  final String? kittyId;
+  final List<_HolderDraft> holders;
+  final List<MemberRecord> members;
+
+  @override
+  Widget build(BuildContext context) {
+    final id = kittyId;
+    if (id == null) {
+      return const SizedBox.shrink();
+    }
+    return FutureBuilder<KittyRecord?>(
+      future: KittyRepository(database).findById(id),
+      builder: (context, snapshot) {
+        final kitty = snapshot.data;
+        if (kitty == null) {
+          return const SizedBox.shrink();
+        }
+        final percentages = holders
+            .map((holder) => _parseShareBasisPoints(holder.share.text))
+            .toList(growable: false);
+        if (percentages.any((share) => share == null || share <= 0)) {
+          return const SizedBox.shrink();
+        }
+        final totalShare = percentages.fold<int>(
+          0,
+          (total, share) => total + share!,
+        );
+        if (totalShare != 10000) {
+          return const Card(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('Holder shares must total 100%.'),
+            ),
+          );
+        }
+        final shares = calculateInstallmentShares(
+          amountPaise: kitty.installmentPaise,
+          holders: [
+            for (var i = 0; i < holders.length; i++)
+              SlotHolderInput(
+                memberId: holders[i].memberId ?? 'holder-$i',
+                shareBasisPoints: percentages[i]!,
+              ),
+          ],
+        );
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Installment split',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 8),
+                for (final share in shares)
+                  Text(
+                    '${_holderName(share.memberId)}: '
+                    '${Money.fromPaise(share.amountPaise).format()}',
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  String _holderName(String memberId) {
+    return members
+            .where((member) => member.id == memberId)
+            .map((member) => member.name)
+            .firstOrNull ??
+        memberId;
+  }
+}
+
+class _HolderDraft {
+  _HolderDraft({String sharePercent = '100'})
+    : share = TextEditingController(text: sharePercent);
+
+  String? memberId;
+  final TextEditingController share;
+
+  void dispose() => share.dispose();
+}
+
+class _ErrorMessage extends StatelessWidget {
+  const _ErrorMessage({required this.error});
+
+  final Object error;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(child: Text('Could not load enrollment data: $error'));
+  }
+}
+
+int? _parseShareBasisPoints(String text) {
+  final normalized = text.trim();
+  if (!RegExp(r'^\d+(?:\.\d{1,2})?$').hasMatch(normalized)) {
+    return null;
+  }
+  final parts = normalized.split('.');
+  final whole = int.tryParse(parts.first);
+  if (whole == null) {
+    return null;
+  }
+  final fraction = parts.length == 1
+      ? 0
+      : int.tryParse(parts.last.padRight(2, '0'));
+  if (fraction == null) {
+    return null;
+  }
+  return whole * 100 + fraction;
+}

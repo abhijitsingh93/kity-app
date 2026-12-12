@@ -1,0 +1,347 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/database/app_database.dart';
+import '../../core/domain/ids.dart';
+import '../../core/platform/device_integrations.dart';
+import 'enrollment_pages.dart';
+import 'member_model.dart';
+import 'member_repository.dart';
+import 'member_history_page.dart';
+
+class MemberListPage extends StatefulWidget {
+  const MemberListPage({
+    required this.repository,
+    required this.contactGateway,
+    required this.database,
+    super.key,
+  });
+
+  final MemberRepository repository;
+  final DeviceContactGateway contactGateway;
+  final AppDatabase database;
+
+  @override
+  State<MemberListPage> createState() => _MemberListPageState();
+}
+
+class _MemberListPageState extends State<MemberListPage> {
+  late Future<List<MemberRecord>> _members;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  void _reload() {
+    _members = widget.repository.getAll();
+  }
+
+  Future<void> _openForm([MemberRecord? member]) async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) =>
+            MemberFormPage(repository: widget.repository, existing: member),
+      ),
+    );
+    if (saved == true && mounted) {
+      setState(_reload);
+    }
+  }
+
+  Future<void> _openEnrollment() async {
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => EnrollmentFormPage(database: widget.database),
+      ),
+    );
+  }
+
+  Future<void> _openHistory(MemberRecord member) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) =>
+            MemberHistoryPage(database: widget.database, member: member),
+      ),
+    );
+  }
+
+  Future<void> _importContact() async {
+    final result = await widget.contactGateway.importContacts();
+    if (!mounted) {
+      return;
+    }
+    if (result.status != ContactImportStatus.granted &&
+        result.status != ContactImportStatus.limited) {
+      final message =
+          result.status == ContactImportStatus.permanentlyDenied ||
+              result.status == ContactImportStatus.restricted
+          ? 'Contact access is unavailable. You can still add a member manually.'
+          : 'Contact permission was denied. You can still add a member manually.';
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
+      return;
+    }
+    if (result.contacts.isEmpty) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('No contacts found.')));
+      return;
+    }
+    final selected = await showDialog<ContactCard>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Choose a contact to import'),
+        children: result.contacts
+            .map(
+              (contact) => SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, contact),
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(contact.name),
+                  subtitle: contact.phone == null ? null : Text(contact.phone!),
+                ),
+              ),
+            )
+            .toList(),
+      ),
+    );
+    if (selected != null && mounted) {
+      await _openForm(
+        MemberRecord(
+          id: generateId(),
+          name: selected.name,
+          phone: selected.phone,
+          createdAt: DateTime.now(),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Members'),
+        actions: [
+          IconButton(
+            tooltip: 'Enroll a slot',
+            onPressed: _openEnrollment,
+            icon: const Icon(Icons.add_card_outlined),
+          ),
+          IconButton(
+            tooltip: 'Import from contacts',
+            onPressed: _importContact,
+            icon: const Icon(Icons.contact_phone_outlined),
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _openForm(),
+        icon: const Icon(Icons.person_add_alt_1),
+        label: const Text('Add member'),
+      ),
+      body: FutureBuilder<List<MemberRecord>>(
+        future: _members,
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text('Could not load members: ${snapshot.error}'),
+              ),
+            );
+          }
+          if (!snapshot.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          final members = snapshot.data!;
+          if (members.isEmpty) {
+            return const Center(child: Text('Add a member to get started.'));
+          }
+          return ListView.separated(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+            itemCount: members.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 8),
+            itemBuilder: (context, index) {
+              final member = members[index];
+              return Card(
+                child: ListTile(
+                  leading: const CircleAvatar(
+                    child: Icon(Icons.person_outline),
+                  ),
+                  title: Text(member.name),
+                  subtitle: Text(member.phone ?? 'No phone number'),
+                  trailing: PopupMenuButton<String>(
+                    onSelected: (action) {
+                      if (action == 'edit') {
+                        _openForm(member);
+                      } else if (action == 'history') {
+                        _openHistory(member);
+                      }
+                    },
+                    itemBuilder: (context) => const [
+                      PopupMenuItem(value: 'edit', child: Text('Edit member')),
+                      PopupMenuItem(
+                        value: 'history',
+                        child: Text('Reliability history'),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+}
+
+class MemberFormPage extends StatefulWidget {
+  const MemberFormPage({required this.repository, this.existing, super.key});
+
+  final MemberRepository repository;
+  final MemberRecord? existing;
+
+  @override
+  State<MemberFormPage> createState() => _MemberFormPageState();
+}
+
+class _MemberFormPageState extends State<MemberFormPage> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _name;
+  late final TextEditingController _phone;
+  late final TextEditingController _upiId;
+  late final TextEditingController _notes;
+  late final TextEditingController _nominee;
+  late final TextEditingController _reference;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existing;
+    _name = TextEditingController(text: existing?.name ?? '');
+    _phone = TextEditingController(text: existing?.phone ?? '');
+    _upiId = TextEditingController(text: existing?.upiId ?? '');
+    _notes = TextEditingController(text: existing?.notes ?? '');
+    _nominee = TextEditingController(text: existing?.nominee ?? '');
+    _reference = TextEditingController(text: existing?.reference ?? '');
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _phone.dispose();
+    _upiId.dispose();
+    _notes.dispose();
+    _nominee.dispose();
+    _reference.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (!_formKey.currentState!.validate()) {
+      return;
+    }
+    final existing = widget.existing;
+    final member = MemberRecord(
+      id: existing?.id ?? generateId(),
+      name: _name.text,
+      phone: _phone.text,
+      upiId: _upiId.text,
+      notes: _notes.text,
+      nominee: _nominee.text,
+      reference: _reference.text,
+      createdAt: existing?.createdAt ?? DateTime.now(),
+    );
+    setState(() => _saving = true);
+    await widget.repository.save(member);
+    if (mounted) {
+      Navigator.of(context).pop(true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.existing == null ? 'Add member' : 'Edit member'),
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : _save,
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+      body: Form(
+        key: _formKey,
+        child: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            TextFormField(
+              key: const ValueKey('member-name'),
+              controller: _name,
+              decoration: const InputDecoration(
+                labelText: 'Name',
+                border: OutlineInputBorder(),
+              ),
+              validator: (value) => value == null || value.trim().isEmpty
+                  ? 'Enter a member name.'
+                  : null,
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _phone,
+              decoration: const InputDecoration(
+                labelText: 'Phone / WhatsApp',
+                border: OutlineInputBorder(),
+              ),
+              keyboardType: TextInputType.phone,
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _upiId,
+              decoration: const InputDecoration(
+                labelText: 'UPI ID',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _nominee,
+              decoration: const InputDecoration(
+                labelText: 'Nominee',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _reference,
+              decoration: const InputDecoration(
+                labelText: 'Reference',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _notes,
+              decoration: const InputDecoration(
+                labelText: 'Notes',
+                border: OutlineInputBorder(),
+              ),
+              maxLines: 3,
+            ),
+            const SizedBox(height: 24),
+            FilledButton(
+              onPressed: _saving ? null : _save,
+              child: const Text('Save member'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,37 @@
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:kitty_manager/core/database/app_database.dart';
+
+void main() {
+  test('creates the schema and enforces foreign keys', () async {
+    final database = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(database.close);
+
+    final foreignKeys = await database
+        .customSelect('PRAGMA foreign_keys')
+        .getSingle();
+    expect(foreignKeys.read<int>('foreign_keys'), 1);
+
+    final tableNames = await database
+        .customSelect("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .map((row) => row.read<String>('name'))
+        .get();
+    expect(
+      tableNames,
+      containsAll(['kitties', 'members', 'kitty_cycles', 'payments']),
+    );
+
+    await expectLater(
+      database
+          .into(database.kittySlots)
+          .insert(
+            KittySlotsCompanion.insert(
+              id: 'orphan-slot',
+              kittyId: 'missing-kitty',
+              slotNumber: 1,
+            ),
+          ),
+      throwsA(isA<Exception>()),
+    );
+  });
+}

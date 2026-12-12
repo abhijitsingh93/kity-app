@@ -1,0 +1,299 @@
+import 'package:drift/drift.dart';
+import 'package:drift_flutter/drift_flutter.dart';
+
+part 'app_database.g.dart';
+
+class Kitties extends Table {
+  TextColumn get id => text()();
+  TextColumn get name => text()();
+  TextColumn get mode => text()();
+  IntColumn get installmentPaise => integer()();
+  IntColumn get cycleCount => integer()();
+  TextColumn get frequency => text()();
+  IntColumn get firstDueAt => integer()();
+  IntColumn get commissionBasisPoints => integer().nullable()();
+  TextColumn get dividendBasis => text().nullable()();
+  TextColumn get dividendDisposition => text().nullable()();
+  TextColumn get retailBonusKind => text().nullable()();
+  IntColumn get retailBonusValue => integer().nullable()();
+  TextColumn get redemptionMode => text().nullable()();
+  IntColumn get graceDays => integer().withDefault(const Constant(0))();
+  TextColumn get lateFeeKind => text().nullable()();
+  IntColumn get lateFeePaise => integer().nullable()();
+  IntColumn get lateFeeBasisPoints => integer().nullable()();
+  TextColumn get status => text().withDefault(const Constant('active'))();
+  IntColumn get redeemedAt => integer().nullable()();
+  IntColumn get createdAt => integer()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+}
+
+class Members extends Table {
+  TextColumn get id => text()();
+  TextColumn get name => text()();
+  TextColumn get phone => text().nullable()();
+  TextColumn get upiId => text().nullable()();
+  TextColumn get notes => text().nullable()();
+  TextColumn get nominee => text().nullable()();
+  TextColumn get reference => text().nullable()();
+  IntColumn get createdAt => integer()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+}
+
+@TableIndex(name: 'slots_kitty_active', columns: {#kittyId, #isActive})
+class KittySlots extends Table {
+  TextColumn get id => text()();
+  TextColumn get kittyId =>
+      text().references(Kitties, #id, onDelete: KeyAction.cascade)();
+  IntColumn get slotNumber => integer()();
+  BoolColumn get isActive => boolean().withDefault(const Constant(true))();
+
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+
+  @override
+  List<Set<Column<Object>>> get uniqueKeys => [
+    {kittyId, slotNumber},
+  ];
+}
+
+class SlotHolders extends Table {
+  TextColumn get id => text()();
+  TextColumn get slotId =>
+      text().references(KittySlots, #id, onDelete: KeyAction.cascade)();
+  TextColumn get memberId =>
+      text().references(Members, #id, onDelete: KeyAction.restrict)();
+  IntColumn get shareBasisPoints => integer()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+
+  @override
+  List<Set<Column<Object>>> get uniqueKeys => [
+    {slotId, memberId},
+  ];
+}
+
+@TableIndex(name: 'cycles_kitty_due', columns: {#kittyId, #dueAt})
+class KittyCycles extends Table {
+  TextColumn get id => text()();
+  TextColumn get kittyId =>
+      text().references(Kitties, #id, onDelete: KeyAction.cascade)();
+  IntColumn get cycleNumber => integer()();
+  IntColumn get dueAt => integer()();
+  BoolColumn get isFreeInstallment =>
+      boolean().withDefault(const Constant(false))();
+  IntColumn get retailBonusPaise => integer().withDefault(const Constant(0))();
+  TextColumn get winnerMemberId => text().nullable().references(
+    Members,
+    #id,
+    onDelete: KeyAction.restrict,
+  )();
+  TextColumn get winnerSlotId => text().nullable().references(
+    KittySlots,
+    #id,
+    onDelete: KeyAction.restrict,
+  )();
+  IntColumn get bidDiscountPaise => integer().nullable()();
+  IntColumn get commissionPaise => integer().nullable()();
+  IntColumn get payoutPaise => integer().nullable()();
+  TextColumn get payoutStatus =>
+      text().withDefault(const Constant('pending'))();
+  IntColumn get payoutAt => integer().nullable()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+
+  @override
+  List<Set<Column<Object>>> get uniqueKeys => [
+    {kittyId, cycleNumber},
+  ];
+}
+
+@TableIndex(name: 'dues_cycle_holder', columns: {#cycleId, #slotHolderId})
+class InstallmentDues extends Table {
+  TextColumn get id => text()();
+  TextColumn get cycleId =>
+      text().references(KittyCycles, #id, onDelete: KeyAction.cascade)();
+  TextColumn get slotHolderId =>
+      text().references(SlotHolders, #id, onDelete: KeyAction.restrict)();
+  IntColumn get amountPaise => integer()();
+  IntColumn get penaltyPaise => integer().withDefault(const Constant(0))();
+  IntColumn get dividendCreditPaise =>
+      integer().withDefault(const Constant(0))();
+
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+
+  @override
+  List<Set<Column<Object>>> get uniqueKeys => [
+    {cycleId, slotHolderId},
+  ];
+}
+
+@TableIndex(name: 'payments_due_date', columns: {#dueId, #paidAt})
+class Payments extends Table {
+  TextColumn get id => text()();
+  TextColumn get dueId =>
+      text().references(InstallmentDues, #id, onDelete: KeyAction.cascade)();
+  IntColumn get amountPaise => integer()();
+  IntColumn get paidAt => integer()();
+  TextColumn get paymentMode => text()();
+  TextColumn get reference => text().nullable()();
+  TextColumn get notes => text().nullable()();
+  TextColumn get receiptUri => text().nullable()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+}
+
+class Payouts extends Table {
+  TextColumn get id => text()();
+  TextColumn get cycleId =>
+      text().references(KittyCycles, #id, onDelete: KeyAction.cascade)();
+  IntColumn get amountPaise => integer()();
+  IntColumn get paidAt => integer()();
+  TextColumn get paymentMode => text()();
+  TextColumn get status => text().withDefault(const Constant('paid'))();
+  TextColumn get receiptUri => text().nullable()();
+  TextColumn get signatureUri => text().nullable()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+
+  @override
+  List<Set<Column<Object>>> get uniqueKeys => [
+    {cycleId},
+  ];
+}
+
+class PayoutAllocations extends Table {
+  TextColumn get id => text()();
+  TextColumn get payoutId =>
+      text().references(Payouts, #id, onDelete: KeyAction.cascade)();
+  TextColumn get slotHolderId =>
+      text().references(SlotHolders, #id, onDelete: KeyAction.restrict)();
+  IntColumn get amountPaise => integer()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+
+  @override
+  List<Set<Column<Object>>> get uniqueKeys => [
+    {payoutId, slotHolderId},
+  ];
+}
+
+class RetailValuations extends Table {
+  TextColumn get id => text()();
+  TextColumn get cycleId =>
+      text().references(KittyCycles, #id, onDelete: KeyAction.cascade)();
+  TextColumn get slotId =>
+      text().references(KittySlots, #id, onDelete: KeyAction.restrict)();
+  IntColumn get goldRatePaisePerGram => integer().nullable()();
+  IntColumn get lockedWeightMilliGrams => integer().nullable()();
+  IntColumn get cashValuePaise => integer().nullable()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+
+  @override
+  List<Set<Column<Object>>> get uniqueKeys => [
+    {cycleId, slotId},
+  ];
+}
+
+class DividendEntries extends Table {
+  TextColumn get id => text()();
+  TextColumn get cycleId =>
+      text().references(KittyCycles, #id, onDelete: KeyAction.cascade)();
+  TextColumn get recipientType => text()();
+  TextColumn get recipientId => text()();
+  IntColumn get amountPaise => integer()();
+  TextColumn get disposition => text()();
+  TextColumn get dueId => text().nullable().references(
+    InstallmentDues,
+    #id,
+    onDelete: KeyAction.setNull,
+  )();
+
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+}
+
+class MemberReliability extends Table {
+  TextColumn get id => text()();
+  TextColumn get memberId =>
+      text().references(Members, #id, onDelete: KeyAction.cascade)();
+  TextColumn get kittyId =>
+      text().nullable().references(Kitties, #id, onDelete: KeyAction.setNull)();
+  TextColumn get tag => text()();
+  TextColumn get note => text().nullable()();
+  IntColumn get createdAt => integer()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+}
+
+@TableIndex(
+  name: 'audit_entity_time',
+  columns: {#entityType, #entityId, #createdAt},
+)
+class AuditEntries extends Table {
+  TextColumn get id => text()();
+  TextColumn get entityType => text()();
+  TextColumn get entityId => text()();
+  TextColumn get action => text()();
+  TextColumn get payloadJson => text()();
+  IntColumn get createdAt => integer()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+}
+
+@DriftDatabase(
+  tables: [
+    Kitties,
+    Members,
+    KittySlots,
+    SlotHolders,
+    KittyCycles,
+    InstallmentDues,
+    Payments,
+    Payouts,
+    PayoutAllocations,
+    RetailValuations,
+    DividendEntries,
+    MemberReliability,
+    AuditEntries,
+  ],
+)
+class AppDatabase extends _$AppDatabase {
+  AppDatabase() : super(_openConnection());
+
+  AppDatabase.forTesting(super.executor);
+
+  @override
+  int get schemaVersion => 1;
+
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+    onCreate: (migrator) async {
+      await migrator.createAll();
+    },
+    beforeOpen: (details) async {
+      await customStatement('PRAGMA foreign_keys = ON');
+      final result = await customSelect('PRAGMA foreign_keys').getSingle();
+      if (result.read<int>('foreign_keys') != 1) {
+        throw StateError('SQLite foreign-key enforcement is unavailable.');
+      }
+    },
+  );
+}
+
+QueryExecutor _openConnection() {
+  return driftDatabase(name: 'kitty_manager');
+}
