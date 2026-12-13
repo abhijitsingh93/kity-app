@@ -32,6 +32,7 @@ class LedgerDueRow {
     required this.kittyName,
     required this.cycleNumber,
     required this.dueDate,
+    required this.memberId,
     required this.slotNumber,
     required this.memberName,
     required this.amountPaidPaise,
@@ -43,6 +44,7 @@ class LedgerDueRow {
   final String kittyName;
   final int cycleNumber;
   final DateTime dueDate;
+  final String memberId;
   final int slotNumber;
   final String memberName;
   final int amountPaidPaise;
@@ -59,9 +61,16 @@ class PaymentRepository {
 
   final AppDatabase _database;
 
-  Future<List<LedgerDueRow>> getDues({String? kittyId, DateTime? asOf}) async {
+  Future<List<LedgerDueRow>> getDues({
+    String? kittyId,
+    String? memberId,
+    DateTime? asOf,
+    bool refreshPenalties = true,
+  }) async {
     final today = asOf ?? DateTime.now();
-    await _refreshPenalties(today);
+    final penaltiesByDue = refreshPenalties
+        ? await _refreshPenalties(today)
+        : null;
     final query = _database.select(_database.installmentDues).join([
       innerJoin(
         _database.slotHolders,
@@ -86,8 +95,15 @@ class PaymentRepository {
         _database.kitties.id.equalsExp(_database.kittyCycles.kittyId),
       ),
     ]);
+    final filters = <Expression<bool>>[];
     if (kittyId != null) {
-      query.where(_database.kitties.id.equals(kittyId));
+      filters.add(_database.kitties.id.equals(kittyId));
+    }
+    if (memberId != null) {
+      filters.add(_database.members.id.equals(memberId));
+    }
+    if (filters.isNotEmpty) {
+      query.where(Expression.and(filters));
     }
     query.orderBy([
       OrderingTerm.asc(_database.kittyCycles.dueAt),
@@ -107,12 +123,14 @@ class PaymentRepository {
       _database.payments,
     )..where((payment) => payment.dueId.isIn(dueIds))).get();
     final paidByDue = <String, int>{};
+    final paymentsByDue = <String, List<Payment>>{};
     for (final payment in payments) {
       paidByDue.update(
         payment.dueId,
         (total) => total + payment.amountPaise,
         ifAbsent: () => payment.amountPaise,
       );
+      paymentsByDue.putIfAbsent(payment.dueId, () => []).add(payment);
     }
 
     return joinedRows
@@ -122,13 +140,25 @@ class PaymentRepository {
           final kitty = row.readTable(_database.kitties);
           final slot = row.readTable(_database.kittySlots);
           final member = row.readTable(_database.members);
+          final dueWithPenalty = due.copyWith(
+            penaltyPaise:
+                penaltiesByDue?[due.id] ??
+                _calculatePenalty(
+                  due: due,
+                  cycle: cycle,
+                  kitty: kitty,
+                  payments: paymentsByDue[due.id] ?? const [],
+                  asOf: today,
+                ),
+          );
           final paidPaise = paidByDue[due.id] ?? 0;
           return LedgerDueRow(
-            due: due,
+            due: dueWithPenalty,
             kittyId: kitty.id,
             kittyName: kitty.name,
             cycleNumber: cycle.cycleNumber,
             dueDate: DateTime.fromMillisecondsSinceEpoch(cycle.dueAt),
+            memberId: member.id,
             slotNumber: slot.slotNumber,
             memberName: member.name,
             amountPaidPaise: paidPaise,
@@ -144,67 +174,13 @@ class PaymentRepository {
         .toList(growable: false);
   }
 
-  Future<void> _refreshPenalties(DateTime asOf) async {
-    await _database.transaction(() async {
-      final query = _database.select(_database.installmentDues).join([
-        innerJoin(
-          _database.kittyCycles,
-          _database.kittyCycles.id.equalsExp(_database.installmentDues.cycleId),
-        ),
-        innerJoin(
-          _database.kitties,
-          _database.kitties.id.equalsExp(_database.kittyCycles.kittyId),
-        ),
-      ]);
-      final joinedRows = await query.get();
-      if (joinedRows.isEmpty) return;
-      final dueIds = joinedRows
-          .map((row) => row.readTable(_database.installmentDues).id)
-          .toList(growable: false);
-      final payments = await (_database.select(
-        _database.payments,
-      )..where((payment) => payment.dueId.isIn(dueIds))).get();
-      final paymentsByDue = <String, List<Payment>>{};
-      for (final payment in payments) {
-        paymentsByDue.putIfAbsent(payment.dueId, () => []).add(payment);
-      }
-
-      for (final row in joinedRows) {
-        final due = row.readTable(_database.installmentDues);
-        final cycle = row.readTable(_database.kittyCycles);
-        final kitty = row.readTable(_database.kitties);
-        if (!_isOverdue(
-          dueDate: DateTime.fromMillisecondsSinceEpoch(cycle.dueAt),
-          graceDays: kitty.graceDays,
-          asOf: asOf,
-        )) {
-          continue;
-        }
-        if (due.penaltyPaise > 0) continue;
-
-        final paymentsOnTime = (paymentsByDue[due.id] ?? const <Payment>[])
-            .where(
-              (payment) => _wasPaidByGraceDeadline(
-                paidAt: DateTime.fromMillisecondsSinceEpoch(payment.paidAt),
-                dueDate: DateTime.fromMillisecondsSinceEpoch(cycle.dueAt),
-                graceDays: kitty.graceDays,
-              ),
-            )
-            .fold<int>(0, (total, payment) => total + payment.amountPaise);
-        final wasPaidOnTime = paymentsOnTime >= due.amountPaise;
-
-        final penaltyPaise = wasPaidOnTime
-            ? 0
-            : switch (kitty.lateFeeKind) {
-                null => 0,
-                'fixed' => kitty.lateFeePaise!,
-                'percentage' =>
-                  due.amountPaise * kitty.lateFeeBasisPoints! ~/ 10000,
-                _ => throw StateError(
-                  'Unsupported late fee rule: ${kitty.lateFeeKind}',
-                ),
-              };
-        if (due.penaltyPaise != penaltyPaise) {
+  Future<Map<String, int>> _refreshPenalties(DateTime asOf) {
+    return _database.transaction(() async {
+      final penaltiesByDue = await _calculatePenalties(asOf);
+      final dues = await _database.select(_database.installmentDues).get();
+      for (final due in dues) {
+        final penaltyPaise = penaltiesByDue[due.id];
+        if (penaltyPaise != null && penaltyPaise != due.penaltyPaise) {
           await (_database.update(
             _database.installmentDues,
           )..where((item) => item.id.equals(due.id))).write(
@@ -212,7 +188,83 @@ class PaymentRepository {
           );
         }
       }
+      return penaltiesByDue;
     });
+  }
+
+  Future<Map<String, int>> _calculatePenalties(DateTime asOf) async {
+    final query = _database.select(_database.installmentDues).join([
+      innerJoin(
+        _database.kittyCycles,
+        _database.kittyCycles.id.equalsExp(_database.installmentDues.cycleId),
+      ),
+      innerJoin(
+        _database.kitties,
+        _database.kitties.id.equalsExp(_database.kittyCycles.kittyId),
+      ),
+    ]);
+    final joinedRows = await query.get();
+    if (joinedRows.isEmpty) return const {};
+    final dueIds = joinedRows
+        .map((row) => row.readTable(_database.installmentDues).id)
+        .toList(growable: false);
+    final payments = await (_database.select(
+      _database.payments,
+    )..where((payment) => payment.dueId.isIn(dueIds))).get();
+    final paymentsByDue = <String, List<Payment>>{};
+    for (final payment in payments) {
+      paymentsByDue.putIfAbsent(payment.dueId, () => []).add(payment);
+    }
+
+    final penaltiesByDue = <String, int>{};
+    for (final row in joinedRows) {
+      final due = row.readTable(_database.installmentDues);
+      final cycle = row.readTable(_database.kittyCycles);
+      final kitty = row.readTable(_database.kitties);
+      penaltiesByDue[due.id] = _calculatePenalty(
+        due: due,
+        cycle: cycle,
+        kitty: kitty,
+        payments: paymentsByDue[due.id] ?? const [],
+        asOf: asOf,
+      );
+    }
+    return penaltiesByDue;
+  }
+
+  int _calculatePenalty({
+    required InstallmentDue due,
+    required KittyCycle cycle,
+    required Kitty kitty,
+    required List<Payment> payments,
+    required DateTime asOf,
+  }) {
+    if (due.penaltyPaise > 0 ||
+        !_isOverdue(
+          dueDate: DateTime.fromMillisecondsSinceEpoch(cycle.dueAt),
+          graceDays: kitty.graceDays,
+          asOf: asOf,
+        )) {
+      return due.penaltyPaise;
+    }
+
+    final paymentsOnTime = payments
+        .where(
+          (payment) => _wasPaidByGraceDeadline(
+            paidAt: DateTime.fromMillisecondsSinceEpoch(payment.paidAt),
+            dueDate: DateTime.fromMillisecondsSinceEpoch(cycle.dueAt),
+            graceDays: kitty.graceDays,
+          ),
+        )
+        .fold<int>(0, (total, payment) => total + payment.amountPaise);
+    if (paymentsOnTime >= due.amountPaise) return 0;
+
+    return switch (kitty.lateFeeKind) {
+      null => 0,
+      'fixed' => kitty.lateFeePaise!,
+      'percentage' => due.amountPaise * kitty.lateFeeBasisPoints! ~/ 10000,
+      _ => throw StateError('Unsupported late fee rule: ${kitty.lateFeeKind}'),
+    };
   }
 
   Future<String> recordPayment({

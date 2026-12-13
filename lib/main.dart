@@ -11,6 +11,7 @@ import 'features/draws/draw_repository.dart';
 import 'features/draws/payout_repository.dart';
 import 'features/ledger/payment_pages.dart';
 import 'features/ledger/payment_repository.dart';
+import 'features/members/enrollment_repository.dart';
 import 'features/members/member_pages.dart';
 import 'features/members/member_repository.dart';
 import 'features/security/settings_page.dart';
@@ -220,6 +221,7 @@ class _KittyHomeShellState extends State<KittyHomeShell> {
     }
     return switch (_selectedIndex) {
       1 => KittyListPage(
+        database: database,
         repository: KittyRepository(database),
         auctionRepository: AuctionRepository(database),
         drawRepository: DrawRepository(database),
@@ -230,7 +232,11 @@ class _KittyHomeShellState extends State<KittyHomeShell> {
         contactGateway: DeviceContactGateway(),
         database: database,
       ),
-      _ => LedgerPage(repository: PaymentRepository(database)),
+      _ => LedgerPage(
+        repository: PaymentRepository(database),
+        kittyRepository: KittyRepository(database),
+        enrollmentRepository: EnrollmentRepository(database),
+      ),
     };
   }
 }

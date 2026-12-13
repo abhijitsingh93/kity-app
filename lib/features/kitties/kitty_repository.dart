@@ -23,20 +23,22 @@ class KittyRepository implements LocalRepository<KittyRecord> {
       await (_database.delete(
         _database.kitties,
       )..where((kitty) => kitty.id.equals(kittyId))).go();
-      await _database.into(_database.auditEntries).insert(
-        AuditEntriesCompanion.insert(
-          id: generateId(),
-          entityType: 'kitty',
-          entityId: kittyId,
-          action: 'kitty_deleted',
-          payloadJson: jsonEncode({
-            'before': before,
-            'after': null,
-            'recordedAt': DateTime.now().toUtc().toIso8601String(),
-          }),
-          createdAt: DateTime.now().toUtc().millisecondsSinceEpoch,
-        ),
-      );
+      await _database
+          .into(_database.auditEntries)
+          .insert(
+            AuditEntriesCompanion.insert(
+              id: generateId(),
+              entityType: 'kitty',
+              entityId: kittyId,
+              action: 'kitty_deleted',
+              payloadJson: jsonEncode({
+                'before': before,
+                'after': null,
+                'recordedAt': DateTime.now().toUtc().toIso8601String(),
+              }),
+              createdAt: DateTime.now().toUtc().millisecondsSinceEpoch,
+            ),
+          );
     });
   }
 
@@ -54,6 +56,13 @@ class KittyRepository implements LocalRepository<KittyRecord> {
       _database.kitties,
     )..orderBy([(kitty) => OrderingTerm.desc(kitty.createdAt)])).get();
     return rows.map(_fromRow).toList(growable: false);
+  }
+
+  Future<List<KittyCycle>> getCycles(String kittyId) {
+    return (_database.select(_database.kittyCycles)
+          ..where((cycle) => cycle.kittyId.equals(kittyId))
+          ..orderBy([(cycle) => OrderingTerm.asc(cycle.cycleNumber)]))
+        .get();
   }
 
   @override

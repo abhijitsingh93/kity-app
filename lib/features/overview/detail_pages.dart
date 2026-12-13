@@ -1,0 +1,795 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/database/app_database.dart';
+import '../../core/domain/money.dart';
+import '../draws/auction_pages.dart';
+import '../draws/auction_repository.dart';
+import '../draws/draw_pages.dart';
+import '../draws/draw_repository.dart';
+import '../draws/payout_pages.dart';
+import '../draws/payout_repository.dart';
+import '../kitties/kitty_model.dart';
+import '../kitties/kitty_repository.dart';
+import '../kitties/kitty_redemption_action.dart';
+import '../kitties/retail_valuation_repository.dart';
+import '../ledger/payment_repository.dart';
+import '../ledger/payment_pages.dart';
+import '../members/enrollment_repository.dart';
+import '../members/member_history_page.dart';
+import '../members/member_model.dart';
+import '../members/member_reliability_repository.dart';
+
+class KittyDetailPage extends StatefulWidget {
+  const KittyDetailPage({
+    required this.database,
+    required this.kitty,
+    super.key,
+  });
+
+  final AppDatabase database;
+  final KittyRecord kitty;
+
+  @override
+  State<KittyDetailPage> createState() => _KittyDetailPageState();
+}
+
+class _KittyDetailPageState extends State<KittyDetailPage> {
+  int _reloadToken = 0;
+  bool _redeemed = false;
+
+  void _reload() {
+    setState(() => _reloadToken++);
+  }
+
+  Future<void> _markRedeemed() async {
+    final redeemed = await confirmAndMarkKittyRedeemed(
+      context: context,
+      repository: KittyRepository(widget.database),
+      kitty: widget.kitty,
+    );
+    if (redeemed && mounted) {
+      setState(() {
+        _redeemed = true;
+        _reloadToken++;
+      });
+    }
+  }
+
+  Future<void> _openLedger({String? memberId, int? cycleNumber}) {
+    final kitty = widget.kitty;
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(
+            title: Text(
+              cycleNumber == null
+                  ? '${kitty.name} installment ledger'
+                  : '${kitty.name} · Cycle $cycleNumber ledger',
+            ),
+          ),
+          body: LedgerPage(
+            repository: PaymentRepository(widget.database),
+            kittyId: kitty.id,
+            memberId: memberId,
+            cycleNumber: cycleNumber,
+            refreshPenalties: false,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openDrawCycle(int cycleNumber) {
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => DrawCyclesPage(
+          kitty: widget.kitty,
+          repository: DrawRepository(widget.database),
+          cycleNumber: cycleNumber,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openAuctionCycle(int cycleNumber) {
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => AuctionCyclesPage(
+          kitty: widget.kitty,
+          repository: AuctionRepository(widget.database),
+          cycleNumber: cycleNumber,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openPayoutCycle(int cycleNumber) {
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => PayoutCyclesPage(
+          kitty: widget.kitty,
+          repository: PayoutRepository(widget.database),
+          cycleNumber: cycleNumber,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final kitty = widget.kitty;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(kitty.name),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh kitty details',
+            onPressed: _reload,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        children: [
+          _OverviewHeader(
+            title: kitty.name,
+            subtitle: [
+              _kittyModeLabel(kitty.mode),
+              _statusLabel(_redeemed ? 'redeemed' : kitty.status),
+              '${kitty.cycleCount} cycles',
+            ].join(' · '),
+            detail:
+                '${Money.fromPaise(kitty.installmentPaise).format()} per slot',
+          ),
+          _OverviewSection<KittySlotHolderDetails>(
+            title: 'Members and slots',
+            reloadToken: _reloadToken,
+            load: () =>
+                EnrollmentRepository(widget.database)
+                    .getSlotHoldersForKitty(kitty.id),
+            emptyMessage: 'No members are enrolled in this kitty.',
+            itemBuilder: (context, holder) => ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.person_outline),
+              title: Text('Slot ${holder.slotNumber} · ${holder.memberName}'),
+              subtitle: Text(
+                '${_shareLabel(holder.shareBasisPoints)} · '
+                '${holder.isSlotActive ? 'Active slot' : 'Inactive slot'}',
+              ),
+            ),
+          ),
+          _OverviewSection<LedgerDueRow>(
+            title: 'Dues and payments',
+            reloadToken: _reloadToken,
+            load: () =>
+                PaymentRepository(widget.database)
+                    .getDues(kittyId: kitty.id, refreshPenalties: false),
+            onShowAll: () => _openLedger(),
+            emptyMessage: 'No installment dues are available.',
+            itemBuilder: (context, due) => ListTile(
+              contentPadding: EdgeInsets.zero,
+              onTap: () => _openLedger(
+                memberId: due.memberId,
+                cycleNumber: due.cycleNumber,
+              ),
+              leading: const Icon(Icons.receipt_long_outlined),
+              title: Text('Cycle ${due.cycleNumber} · Slot ${due.slotNumber}'),
+              subtitle: Text(
+                '${due.memberName} · ${due.status.label} · '
+                'Paid ${Money.fromPaise(due.amountPaidPaise).format()} of '
+                '${Money.fromPaise(due.installmentAfterCreditPaise).format()}'
+                '${due.due.penaltyPaise > 0 ? ' · Late fee ${Money.fromPaise(due.due.penaltyPaise).format()}' : ''}',
+              ),
+            ),
+          ),
+          _OverviewSection<KittyCycle>(
+            title: 'Cycles and status',
+            reloadToken: _reloadToken,
+            load: () => KittyRepository(widget.database).getCycles(kitty.id),
+            emptyMessage: 'No cycles are scheduled.',
+            itemBuilder: (context, cycle) => ListTile(
+              contentPadding: EdgeInsets.zero,
+              onTap: switch (kitty.mode) {
+                KittyMode.luckyDraw => () => _openDrawCycle(cycle.cycleNumber),
+                KittyMode.auction => () => _openAuctionCycle(cycle.cycleNumber),
+                KittyMode.retailGold => null,
+              },
+              leading: const Icon(Icons.event_outlined),
+              title: Text('Cycle ${cycle.cycleNumber}'),
+              subtitle: Text(
+                [
+                  'Due ${MaterialLocalizations.of(context).formatMediumDate(DateTime.fromMillisecondsSinceEpoch(cycle.dueAt))}',
+                  if (cycle.isFreeInstallment) 'Free installment',
+                  if (cycle.retailBonusPaise > 0)
+                    'Bonus ${Money.fromPaise(cycle.retailBonusPaise).format()}',
+                  if (cycle.winnerMemberId != null) 'Draw winner selected',
+                  if (cycle.bidDiscountPaise != null)
+                    'Auction settled · ${Money.fromPaise(cycle.payoutPaise ?? 0).format()} payout',
+                  if (cycle.payoutStatus != 'pending')
+                    'Payout ${_statusLabel(cycle.payoutStatus)}',
+                ].join(' · '),
+              ),
+            ),
+          ),
+          if (kitty.mode == KittyMode.retailGold &&
+              kitty.status != 'redeemed' &&
+              !_redeemed)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.check_circle_outline),
+                title: const Text('Mark scheme redeemed'),
+                subtitle: const Text(
+                  'Open the existing redemption confirmation.',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _markRedeemed,
+              ),
+            ),
+          if (kitty.mode == KittyMode.luckyDraw)
+            _OverviewSection<DrawCycleResult>(
+              title: 'Lucky draw results',
+              reloadToken: _reloadToken,
+              load: () => DrawRepository(widget.database).getCycles(kitty.id),
+              emptyMessage: 'No draw cycles are available.',
+              itemBuilder: (context, result) => ListTile(
+                contentPadding: EdgeInsets.zero,
+                onTap: () => _openDrawCycle(result.cycleNumber),
+                leading: const Icon(Icons.casino_outlined),
+                title: Text('Cycle ${result.cycleNumber}'),
+                subtitle: Text(result.winnerName ?? 'Winner not selected'),
+                trailing: result.isLocked
+                    ? const Icon(Icons.lock_outline)
+                    : null,
+              ),
+            ),
+          if (kitty.mode == KittyMode.auction)
+            _OverviewSection<AuctionCycle>(
+              title: 'Auction results',
+              reloadToken: _reloadToken,
+              load: () =>
+                  AuctionRepository(widget.database).getCycles(kitty.id),
+              emptyMessage: 'No auction cycles are available.',
+              itemBuilder: (context, cycle) {
+                final calculation = cycle.calculation;
+                return ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  onTap: () => _openAuctionCycle(cycle.cycleNumber),
+                  leading: const Icon(Icons.gavel_outlined),
+                  title: Text('Cycle ${cycle.cycleNumber}'),
+                  subtitle: Text(
+                    calculation == null
+                        ? 'No winning bid recorded · '
+                              '${cycle.activeSlotCount} active slots'
+                        : 'Discount ${Money.fromPaise(calculation.discountPaise).format()} · '
+                              'Payout ${Money.fromPaise(calculation.payoutPaise).format()} · '
+                              'Dividends ${Money.fromPaise(calculation.totalDividendsPaise).format()}',
+                  ),
+                );
+              },
+            ),
+          if (kitty.mode != KittyMode.retailGold)
+            _OverviewSection<PayoutCycleSummary>(
+              title: 'Payouts',
+              reloadToken: _reloadToken,
+              load: () => PayoutRepository(widget.database).getCycles(kitty.id),
+              emptyMessage: 'No payout cycles are available.',
+              itemBuilder: (context, cycle) => ListTile(
+                contentPadding: EdgeInsets.zero,
+                onTap: () => _openPayoutCycle(cycle.cycleNumber),
+                leading: const Icon(Icons.payments_outlined),
+                title: Text('Cycle ${cycle.cycleNumber}'),
+                subtitle: Text(
+                  cycle.payout == null
+                      ? 'Payout not recorded'
+                      : 'Paid ${Money.fromPaise(cycle.payout!.amountPaise).format()} · '
+                            '${_statusLabel(cycle.payout!.status)}'
+                            '${cycle.payoutSlotNumber == null ? '' : ' · Slot ${cycle.payoutSlotNumber}'}',
+                ),
+              ),
+            ),
+          if (kitty.mode == KittyMode.retailGold)
+            _OverviewSection<RetailValuationDetails>(
+              title: 'Retail valuations and redemptions',
+              reloadToken: _reloadToken,
+              load: () =>
+                  RetailValuationRepository(widget.database)
+                      .getForKitty(kitty.id),
+              emptyMessage: 'No retail valuations are recorded yet.',
+              itemBuilder: (context, detail) => ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.diamond_outlined),
+                title: Text(
+                  'Cycle ${detail.cycleNumber} · Slot ${detail.slotNumber}',
+                ),
+                subtitle: Text(_valuationLabel(detail.valuation)),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class MemberDetailPage extends StatefulWidget {
+  const MemberDetailPage({
+    required this.database,
+    required this.member,
+    super.key,
+  });
+
+  final AppDatabase database;
+  final MemberRecord member;
+
+  @override
+  State<MemberDetailPage> createState() => _MemberDetailPageState();
+}
+
+class _MemberDetailPageState extends State<MemberDetailPage> {
+  int _reloadToken = 0;
+
+  void _reload() {
+    setState(() => _reloadToken++);
+  }
+
+  Future<KittyRecord?> _findKitty(String kittyId) async {
+    try {
+      final kitty = await KittyRepository(widget.database).findById(kittyId);
+      if (kitty == null) {
+        _showNavigationMessage('This kitty is no longer available.');
+      }
+      return kitty;
+    } on Exception catch (error) {
+      _showNavigationMessage('Could not open kitty workflow: $error');
+      return null;
+    }
+  }
+
+  void _showNavigationMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _openKitty(String kittyId) async {
+    final kitty = await _findKitty(kittyId);
+    if (!mounted) return;
+    if (kitty == null) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) =>
+            KittyDetailPage(database: widget.database, kitty: kitty),
+      ),
+    );
+  }
+
+  Future<void> _openLedger({
+    String? kittyId,
+    String? kittyName,
+    int? cycleNumber,
+  }) {
+    final member = widget.member;
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(
+            title: Text(
+              kittyId == null || cycleNumber == null
+                  ? 'Payments for ${member.name}'
+                  : '${kittyName ?? kittyId} · Cycle $cycleNumber ledger',
+            ),
+          ),
+          body: LedgerPage(
+            repository: PaymentRepository(widget.database),
+            kittyId: kittyId,
+            memberId: member.id,
+            cycleNumber: cycleNumber,
+            refreshPenalties: false,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openDrawActivity(MemberDrawActivity activity) async {
+    final kitty = await _findKitty(activity.kittyId);
+    if (!mounted) return;
+    if (kitty == null) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => DrawCyclesPage(
+          kitty: kitty,
+          repository: DrawRepository(widget.database),
+          cycleNumber: activity.result.cycleNumber,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openPayoutActivity(MemberPayoutActivity activity) async {
+    final kitty = await _findKitty(activity.kittyId);
+    if (!mounted) return;
+    if (kitty == null) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => PayoutCyclesPage(
+          kitty: kitty,
+          repository: PayoutRepository(widget.database),
+          cycleNumber: activity.cycleNumber,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final member = widget.member;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(member.name),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh member details',
+            onPressed: _reload,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        children: [
+          _OverviewHeader(
+            title: member.name,
+            subtitle: member.phone?.isNotEmpty == true
+                ? member.phone!
+                : 'No phone number',
+            detail: member.upiId?.isNotEmpty == true
+                ? 'UPI · ${member.upiId}'
+                : 'Member activity across kitties',
+          ),
+          _OverviewSection<MemberKittySlotDetails>(
+            title: 'Kitties and slots',
+            reloadToken: _reloadToken,
+            load: () =>
+                EnrollmentRepository(widget.database)
+                    .getSlotHoldersForMember(member.id),
+            emptyMessage: 'This member is not enrolled in a kitty yet.',
+            itemBuilder: (context, slot) => ListTile(
+              contentPadding: EdgeInsets.zero,
+              onTap: () => _openKitty(slot.kittyId),
+              leading: const Icon(Icons.groups_outlined),
+              title: Text('${slot.kittyName} · Slot ${slot.slotNumber}'),
+              subtitle: Text(
+                '${_kittyModeLabel(KittyMode.values.byName(slot.kittyMode))} · '
+                '${_shareLabel(slot.shareBasisPoints)} · '
+                '${slot.isSlotActive ? 'Active slot' : 'Inactive slot'} · '
+                '${_statusLabel(slot.kittyStatus)}',
+              ),
+            ),
+          ),
+          _OverviewSection<LedgerDueRow>(
+            title: 'Payments by kitty',
+            reloadToken: _reloadToken,
+            load: () =>
+                PaymentRepository(widget.database)
+                    .getDues(memberId: member.id, refreshPenalties: false),
+            onShowAll: () => _openLedger(),
+            emptyMessage: 'No installment activity is recorded.',
+            itemBuilder: (context, due) => ListTile(
+              contentPadding: EdgeInsets.zero,
+              onTap: () => _openLedger(
+                kittyId: due.kittyId,
+                kittyName: due.kittyName,
+                cycleNumber: due.cycleNumber,
+              ),
+              leading: const Icon(Icons.receipt_long_outlined),
+              title: Text('${due.kittyName} · Cycle ${due.cycleNumber}'),
+              subtitle: Text(
+                'Slot ${due.slotNumber} · ${due.status.label} · '
+                'Paid ${Money.fromPaise(due.amountPaidPaise).format()} of '
+                '${Money.fromPaise(due.installmentAfterCreditPaise).format()}'
+                '${due.due.penaltyPaise > 0 ? ' · Late fee ${Money.fromPaise(due.due.penaltyPaise).format()}' : ''}',
+              ),
+            ),
+          ),
+          _OverviewSection<MemberDrawActivity>(
+            title: 'Lucky draw wins',
+            reloadToken: _reloadToken,
+            load: () =>
+                DrawRepository(widget.database).getWinsForMember(member.id),
+            emptyMessage: 'No draw wins are recorded.',
+            itemBuilder: (context, activity) => ListTile(
+              contentPadding: EdgeInsets.zero,
+              onTap: () => _openDrawActivity(activity),
+              leading: const Icon(Icons.casino_outlined),
+              title: Text(
+                '${activity.kittyName} · Cycle ${activity.result.cycleNumber}',
+              ),
+              subtitle: Text(
+                activity.result.isLocked ? 'Result locked' : 'Result recorded',
+              ),
+            ),
+          ),
+          _OverviewSection<MemberPayoutActivity>(
+            title: 'Payout activity',
+            reloadToken: _reloadToken,
+            load: () =>
+                PayoutRepository(widget.database)
+                    .getActivitiesForMember(member.id),
+            emptyMessage: 'No payout allocations are recorded.',
+            itemBuilder: (context, activity) => ListTile(
+              contentPadding: EdgeInsets.zero,
+              onTap: () => _openPayoutActivity(activity),
+              leading: const Icon(Icons.payments_outlined),
+              title: Text(
+                '${activity.kittyName} · Cycle ${activity.cycleNumber}',
+              ),
+              subtitle: Text(
+                'Slot ${activity.slotNumber} · '
+                'Your allocation ${Money.fromPaise(activity.allocationPaise).format()} '
+                'of ${Money.fromPaise(activity.payout.amountPaise).format()}',
+              ),
+            ),
+          ),
+          _OverviewSection<MemberReliabilityRecord>(
+            title: 'Reliability history',
+            reloadToken: _reloadToken,
+            load: () =>
+                MemberReliabilityRepository(widget.database)
+                    .getForMember(member.id),
+            emptyMessage: 'No reliability history is recorded.',
+            itemBuilder: (context, record) => ListTile(
+              contentPadding: EdgeInsets.zero,
+              onTap: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => MemberHistoryPage(
+                    database: widget.database,
+                    member: member,
+                  ),
+                ),
+              ),
+              leading: const Icon(Icons.history),
+              title: Text(_reliabilityLabel(record.tag)),
+              subtitle: Text(
+                [
+                  if (record.kittyId != null) 'Kitty ${record.kittyId}',
+                  if (record.note?.isNotEmpty == true) record.note!,
+                  MaterialLocalizations.of(context)
+                      .formatMediumDate(record.createdAt),
+                ].join(' · '),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _OverviewHeader extends StatelessWidget {
+  const _OverviewHeader({
+    required this.title,
+    required this.subtitle,
+    required this.detail,
+  });
+
+  final String title;
+  final String subtitle;
+  final String detail;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: Theme.of(context).textTheme.headlineSmall
+                  ?.copyWith(fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 4),
+            Text(subtitle),
+            const SizedBox(height: 4),
+            Text(
+              detail,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _OverviewSection<T> extends StatefulWidget {
+  const _OverviewSection({
+    required this.title,
+    required this.reloadToken,
+    required this.load,
+    this.onShowAll,
+    required this.emptyMessage,
+    required this.itemBuilder,
+  });
+
+  final String title;
+  final int reloadToken;
+  final Future<List<T>> Function() load;
+  final VoidCallback? onShowAll;
+  final String emptyMessage;
+  final Widget Function(BuildContext context, T item) itemBuilder;
+
+  @override
+  State<_OverviewSection<T>> createState() => _OverviewSectionState<T>();
+}
+
+class _OverviewSectionState<T> extends State<_OverviewSection<T>> {
+  bool _expanded = false;
+  int _visibleCount = 10;
+
+  @override
+  void didUpdateWidget(covariant _OverviewSection<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.reloadToken != oldWidget.reloadToken) {
+      _visibleCount = 10;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: ExpansionTile(
+        title: Text(
+          widget.title,
+          style: Theme.of(context).textTheme.titleMedium
+              ?.copyWith(fontWeight: FontWeight.w700),
+        ),
+        onExpansionChanged: (expanded) {
+          setState(() => _expanded = expanded);
+        },
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        children: [
+          if (_expanded)
+            _OverviewSectionContent<T>(
+              key: ValueKey(widget.reloadToken),
+              title: widget.title,
+              load: widget.load,
+              visibleCount: _visibleCount,
+              onShowMore: () => setState(() => _visibleCount += 10),
+              onShowAll: widget.onShowAll,
+              emptyMessage: widget.emptyMessage,
+              itemBuilder: widget.itemBuilder,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _OverviewSectionContent<T> extends StatefulWidget {
+  const _OverviewSectionContent({
+    required this.title,
+    required this.load,
+    required this.visibleCount,
+    required this.onShowMore,
+    required this.onShowAll,
+    required this.emptyMessage,
+    required this.itemBuilder,
+    super.key,
+  });
+
+  final String title;
+  final Future<List<T>> Function() load;
+  final int visibleCount;
+  final VoidCallback onShowMore;
+  final VoidCallback? onShowAll;
+  final String emptyMessage;
+  final Widget Function(BuildContext context, T item) itemBuilder;
+
+  @override
+  State<_OverviewSectionContent<T>> createState() =>
+      _OverviewSectionContentState<T>();
+}
+
+class _OverviewSectionContentState<T>
+    extends State<_OverviewSectionContent<T>> {
+  late final Future<List<T>> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = widget.load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<T>>(
+      future: _future,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Text('Could not load ${widget.title}: ${snapshot.error}');
+        }
+        if (!snapshot.hasData) {
+          return const Center(
+            child: Padding(
+              padding: EdgeInsets.all(12),
+              child: CircularProgressIndicator(),
+            ),
+          );
+        }
+        final items = snapshot.data!;
+        if (items.isEmpty) {
+          return Text(widget.emptyMessage);
+        }
+        return Column(
+          children: [
+            if (items.length > widget.visibleCount && widget.onShowAll != null)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: widget.onShowAll,
+                  child: const Text('Open full ledger'),
+                ),
+              ),
+            for (final item in items.take(widget.visibleCount))
+              widget.itemBuilder(context, item),
+            if (items.length > widget.visibleCount) ...[
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: widget.onShowMore,
+                  icon: const Icon(Icons.expand_more),
+                  label: const Text('Show 10 more'),
+                ),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+String _kittyModeLabel(KittyMode mode) {
+  return switch (mode) {
+    KittyMode.luckyDraw => 'Lucky Draw',
+    KittyMode.auction => 'Auction',
+    KittyMode.retailGold => 'Retail / Gold',
+  };
+}
+
+String _shareLabel(int shareBasisPoints) {
+  final percent = shareBasisPoints / 100;
+  return '${percent.toStringAsFixed(percent == percent.roundToDouble() ? 0 : 2)}% share';
+}
+
+String _statusLabel(String status) {
+  if (status.isEmpty) return 'Unknown status';
+  return '${status[0].toUpperCase()}${status.substring(1)}';
+}
+
+String _reliabilityLabel(ReliabilityTag tag) {
+  return switch (tag) {
+    ReliabilityTag.reliable => 'Reliable',
+    ReliabilityTag.watch => 'Watch',
+    ReliabilityTag.defaulted => 'Defaulted',
+  };
+}
+
+String _valuationLabel(RetailValuation valuation) {
+  if (valuation.cashValuePaise != null) {
+    return 'Cash value ${Money.fromPaise(valuation.cashValuePaise!).format()}';
+  }
+  final rate = valuation.goldRatePaisePerGram;
+  final weight = valuation.lockedWeightMilliGrams;
+  if (rate != null && weight != null) {
+    return 'Gold rate ${Money.fromPaise(rate).format()} per gram · '
+        'Locked weight ${(weight / 1000).toStringAsFixed(3)} g';
+  }
+  return 'Valuation recorded';
+}

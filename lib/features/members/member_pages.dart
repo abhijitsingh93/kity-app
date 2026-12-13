@@ -3,10 +3,14 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/database/app_database.dart';
 import '../../core/domain/ids.dart';
 import '../../core/platform/device_integrations.dart';
+import '../backup/profile_export_action.dart';
+import '../backup/profile_export_service.dart';
 import 'enrollment_pages.dart';
+import 'member_kitty_associations_page.dart';
 import 'member_model.dart';
 import 'member_repository.dart';
 import 'member_history_page.dart';
+import '../overview/detail_pages.dart';
 
 class MemberListPage extends StatefulWidget {
   const MemberListPage({
@@ -64,6 +68,45 @@ class _MemberListPageState extends State<MemberListPage> {
             MemberHistoryPage(database: widget.database, member: member),
       ),
     );
+  }
+
+  Future<void> _openKittyAssociations(MemberRecord member) {
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => MemberKittyAssociationsPage(
+          database: widget.database,
+          member: member,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openDetails(MemberRecord member) {
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) =>
+            MemberDetailPage(database: widget.database, member: member),
+      ),
+    );
+  }
+
+  Future<void> _exportProfile(MemberRecord member) async {
+    final service = ProfileExportService(widget.database, DocumentFactory());
+    final outcome = await ProfileExportAction().export(
+      context: context,
+      fileName: 'member-${member.name}',
+      successMessage: 'Member profile exported.',
+      generate: (format) => switch (format) {
+        ProfileExportFormat.pdf => service.createMemberPdf(memberId: member.id),
+        ProfileExportFormat.excel => service.createMemberWorkbook(
+          memberId: member.id,
+        ),
+      },
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(outcome.message)));
   }
 
   Future<void> _importContact() async {
@@ -179,13 +222,31 @@ class _MemberListPageState extends State<MemberListPage> {
                         _openForm(member);
                       } else if (action == 'history') {
                         _openHistory(member);
+                      } else if (action == 'details') {
+                        _openDetails(member);
+                      } else if (action == 'enrollments') {
+                        _openKittyAssociations(member);
+                      } else if (action == 'export') {
+                        _exportProfile(member);
                       }
                     },
                     itemBuilder: (context) => const [
+                      PopupMenuItem(
+                        value: 'details',
+                        child: Text('View activity'),
+                      ),
+                      PopupMenuItem(
+                        value: 'enrollments',
+                        child: Text('Kitty enrollments'),
+                      ),
                       PopupMenuItem(value: 'edit', child: Text('Edit member')),
                       PopupMenuItem(
                         value: 'history',
                         child: Text('Reliability history'),
+                      ),
+                      PopupMenuItem(
+                        value: 'export',
+                        child: Text('Export profile'),
                       ),
                     ],
                   ),

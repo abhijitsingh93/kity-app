@@ -23,6 +23,46 @@ class SlotInstallmentShare {
   final int amountPaise;
 }
 
+class KittySlotHolderDetails {
+  const KittySlotHolderDetails({
+    required this.slotId,
+    required this.slotNumber,
+    required this.isSlotActive,
+    required this.memberId,
+    required this.memberName,
+    required this.shareBasisPoints,
+  });
+
+  final String slotId;
+  final int slotNumber;
+  final bool isSlotActive;
+  final String memberId;
+  final String memberName;
+  final int shareBasisPoints;
+}
+
+class MemberKittySlotDetails {
+  const MemberKittySlotDetails({
+    required this.kittyId,
+    required this.kittyName,
+    required this.kittyMode,
+    required this.kittyStatus,
+    required this.slotId,
+    required this.slotNumber,
+    required this.isSlotActive,
+    required this.shareBasisPoints,
+  });
+
+  final String kittyId;
+  final String kittyName;
+  final String kittyMode;
+  final String kittyStatus;
+  final String slotId;
+  final int slotNumber;
+  final bool isSlotActive;
+  final int shareBasisPoints;
+}
+
 class EnrollmentRepository {
   EnrollmentRepository(this._database);
 
@@ -109,6 +149,82 @@ class EnrollmentRepository {
     return (_database.select(
       _database.slotHolders,
     )..where((holder) => holder.slotId.equals(slotId))).get();
+  }
+
+  Future<List<KittySlotHolderDetails>> getSlotHoldersForKitty(
+    String kittyId,
+  ) async {
+    final query =
+        _database.select(_database.kittySlots).join([
+            innerJoin(
+              _database.slotHolders,
+              _database.slotHolders.slotId.equalsExp(_database.kittySlots.id),
+            ),
+            innerJoin(
+              _database.members,
+              _database.members.id.equalsExp(_database.slotHolders.memberId),
+            ),
+          ])
+          ..where(_database.kittySlots.kittyId.equals(kittyId))
+          ..orderBy([
+            OrderingTerm.asc(_database.kittySlots.slotNumber),
+            OrderingTerm.asc(_database.members.name),
+          ]);
+
+    return (await query.get())
+        .map((row) {
+          final slot = row.readTable(_database.kittySlots);
+          final holder = row.readTable(_database.slotHolders);
+          final member = row.readTable(_database.members);
+          return KittySlotHolderDetails(
+            slotId: slot.id,
+            slotNumber: slot.slotNumber,
+            isSlotActive: slot.isActive,
+            memberId: member.id,
+            memberName: member.name,
+            shareBasisPoints: holder.shareBasisPoints,
+          );
+        })
+        .toList(growable: false);
+  }
+
+  Future<List<MemberKittySlotDetails>> getSlotHoldersForMember(
+    String memberId,
+  ) async {
+    final query =
+        _database.select(_database.slotHolders).join([
+            innerJoin(
+              _database.kittySlots,
+              _database.kittySlots.id.equalsExp(_database.slotHolders.slotId),
+            ),
+            innerJoin(
+              _database.kitties,
+              _database.kitties.id.equalsExp(_database.kittySlots.kittyId),
+            ),
+          ])
+          ..where(_database.slotHolders.memberId.equals(memberId))
+          ..orderBy([
+            OrderingTerm.asc(_database.kitties.name),
+            OrderingTerm.asc(_database.kittySlots.slotNumber),
+          ]);
+
+    return (await query.get())
+        .map((row) {
+          final holder = row.readTable(_database.slotHolders);
+          final slot = row.readTable(_database.kittySlots);
+          final kitty = row.readTable(_database.kitties);
+          return MemberKittySlotDetails(
+            kittyId: kitty.id,
+            kittyName: kitty.name,
+            kittyMode: kitty.mode,
+            kittyStatus: kitty.status,
+            slotId: slot.id,
+            slotNumber: slot.slotNumber,
+            isSlotActive: slot.isActive,
+            shareBasisPoints: holder.shareBasisPoints,
+          );
+        })
+        .toList(growable: false);
   }
 
   void _validateHolders(List<SlotHolderInput> holders) {

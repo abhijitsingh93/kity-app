@@ -89,6 +89,18 @@ void main() {
       expect(recorded.payout?.signatureUri, 'local/signature.png');
       expect(recorded.payoutSlotId, sharedSlotId);
       expect(recorded.allocationsByHolderId.values, containsAll([13001, 6999]));
+      final memberAllocation = summary.slotOptions.single.holders.singleWhere(
+        (holder) => holder.memberId == 'member-a',
+      );
+      final activity = await repository.getActivitiesForMember('member-a');
+      expect(activity, hasLength(1));
+      expect(activity.single.kittyId, 'kitty');
+      expect(activity.single.cycleNumber, cycle.cycleNumber);
+      expect(activity.single.slotNumber, 1);
+      expect(
+        activity.single.allocationPaise,
+        recorded.allocationsByHolderId[memberAllocation.id],
+      );
       final storedCycle = await (database.select(
         database.kittyCycles,
       )..where((row) => row.id.equals(cycle.cycleId))).getSingle();

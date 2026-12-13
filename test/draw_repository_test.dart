@@ -54,6 +54,11 @@ void main() {
         cycleId: cycles[0].cycleId,
         memberId: 'member-a',
       );
+      final wins = await repository.getWinsForMember('member-a');
+      expect(wins, hasLength(1));
+      expect(wins.single.kittyId, 'kitty');
+      expect(wins.single.result.cycleId, cycles[0].cycleId);
+      expect(await repository.getWinsForMember('member-b'), isEmpty);
       final eligible = await repository.getEligibleMembers(
         kittyId: 'kitty',
         cycleId: cycles[1].cycleId,

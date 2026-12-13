@@ -1,12 +1,33 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/domain/money.dart';
+import '../kitties/kitty_model.dart';
+import '../kitties/kitty_repository.dart';
+import '../members/enrollment_repository.dart';
 import 'payment_repository.dart';
 
 class LedgerPage extends StatefulWidget {
-  const LedgerPage({required this.repository, super.key});
+  const LedgerPage({
+    required this.repository,
+    this.kittyRepository,
+    this.enrollmentRepository,
+    this.kittyId,
+    this.memberId,
+    this.cycleNumber,
+    this.refreshPenalties = true,
+    super.key,
+  }) : assert(
+         (kittyRepository == null) == (enrollmentRepository == null),
+         'Provide both filter repositories or neither.',
+       );
 
   final PaymentRepository repository;
+  final KittyRepository? kittyRepository;
+  final EnrollmentRepository? enrollmentRepository;
+  final String? kittyId;
+  final String? memberId;
+  final int? cycleNumber;
+  final bool refreshPenalties;
 
   @override
   State<LedgerPage> createState() => _LedgerPageState();
@@ -14,12 +35,34 @@ class LedgerPage extends StatefulWidget {
 
 class _LedgerPageState extends State<LedgerPage> {
   late Future<List<LedgerDueRow>> _dues;
+  late final Future<List<KittyRecord>>? _kitties;
+  Future<List<KittySlotHolderDetails>>? _memberOptions;
+  String? _selectedKittyId;
+  String? _selectedMemberId;
   DueStatus? _selectedStatus;
+
+  bool get _showsEnrollmentFilters =>
+      widget.kittyId == null &&
+      widget.memberId == null &&
+      widget.cycleNumber == null &&
+      widget.kittyRepository != null &&
+      widget.enrollmentRepository != null;
 
   @override
   void initState() {
     super.initState();
-    _dues = widget.repository.getDues();
+    _kitties = _showsEnrollmentFilters
+        ? widget.kittyRepository!.getAll()
+        : null;
+    _dues = _loadDues();
+  }
+
+  Future<List<LedgerDueRow>> _loadDues() {
+    return widget.repository.getDues(
+      kittyId: _showsEnrollmentFilters ? _selectedKittyId : widget.kittyId,
+      memberId: _showsEnrollmentFilters ? _selectedMemberId : widget.memberId,
+      refreshPenalties: widget.refreshPenalties,
+    );
   }
 
   Future<void> _recordPayment(LedgerDueRow due) async {
@@ -30,9 +73,106 @@ class _LedgerPageState extends State<LedgerPage> {
     );
     if (saved == true && mounted) {
       setState(() {
-        _dues = widget.repository.getDues();
+        _dues = _loadDues();
       });
     }
+  }
+
+  void _selectKitty(String? kittyId) {
+    setState(() {
+      _selectedKittyId = kittyId;
+      _selectedMemberId = null;
+      _memberOptions = kittyId == null
+          ? null
+          : widget.enrollmentRepository!.getSlotHoldersForKitty(kittyId);
+      _dues = _loadDues();
+    });
+  }
+
+  void _selectMember(String? memberId) {
+    setState(() {
+      _selectedMemberId = memberId;
+      _dues = _loadDues();
+    });
+  }
+
+  Widget _kittyFilter() {
+    return FutureBuilder<List<KittyRecord>>(
+      future: _kitties,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Text('Could not load kitty filters: ${snapshot.error}');
+        }
+        if (!snapshot.hasData) {
+          return const LinearProgressIndicator();
+        }
+        return DropdownButtonFormField<String?>(
+          key: const ValueKey('ledger-kitty-filter'),
+          initialValue: _selectedKittyId,
+          decoration: const InputDecoration(
+            labelText: 'Kitty',
+            border: OutlineInputBorder(),
+          ),
+          items: [
+            const DropdownMenuItem<String?>(
+              value: null,
+              child: Text('All kitties'),
+            ),
+            for (final kitty in snapshot.data!)
+              DropdownMenuItem<String?>(
+                value: kitty.id,
+                child: Text(kitty.name),
+              ),
+          ],
+          onChanged: _selectKitty,
+        );
+      },
+    );
+  }
+
+  Widget _memberFilter() {
+    return FutureBuilder<List<KittySlotHolderDetails>>(
+      key: ValueKey(_selectedKittyId),
+      future: _memberOptions,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Text('Could not load kitty members: ${snapshot.error}');
+        }
+        if (!snapshot.hasData) {
+          return const LinearProgressIndicator();
+        }
+        final membersById = <String, KittySlotHolderDetails>{};
+        for (final holder in snapshot.data!) {
+          membersById.putIfAbsent(holder.memberId, () => holder);
+        }
+        final members = membersById.values.toList()
+          ..sort(
+            (left, right) => left.memberName.toLowerCase().compareTo(
+              right.memberName.toLowerCase(),
+            ),
+          );
+        return DropdownButtonFormField<String?>(
+          key: const ValueKey('ledger-member-filter'),
+          initialValue: _selectedMemberId,
+          decoration: const InputDecoration(
+            labelText: 'Member',
+            border: OutlineInputBorder(),
+          ),
+          items: [
+            const DropdownMenuItem<String?>(
+              value: null,
+              child: Text('All members'),
+            ),
+            for (final member in members)
+              DropdownMenuItem<String?>(
+                value: member.memberId,
+                child: Text(member.memberName),
+              ),
+          ],
+          onChanged: _selectMember,
+        );
+      },
+    );
   }
 
   @override
@@ -49,36 +189,67 @@ class _LedgerPageState extends State<LedgerPage> {
           return const Center(child: CircularProgressIndicator());
         }
         final dues = snapshot.data!;
-        final filteredDues = _selectedStatus == null
-            ? dues
-            : dues.where((due) => due.status == _selectedStatus).toList();
-        if (dues.isEmpty) {
-          return const Center(
-            child: Text('Enroll a slot to create installment dues.'),
-          );
-        }
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-          children: [
-            Text(
-              'Installment ledger',
-              style: Theme.of(context).textTheme.headlineSmall
-                  ?.copyWith(fontWeight: FontWeight.w800),
-            ),
+        final filteredDues = dues
+            .where(
+              (due) =>
+                  (_selectedStatus == null || due.status == _selectedStatus) &&
+                  (widget.cycleNumber == null ||
+                      due.cycleNumber == widget.cycleNumber),
+            )
+            .toList();
+        final header = <Widget>[
+          Text(
+            'Installment ledger',
+            style: Theme.of(context).textTheme.headlineSmall
+                ?.copyWith(fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 12),
+          if (_showsEnrollmentFilters) ...[
+            _kittyFilter(),
+            if (_selectedKittyId != null) ...[
+              const SizedBox(height: 12),
+              _memberFilter(),
+            ],
             const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              children: [
-                _statusFilter(label: 'All', status: null),
-                for (final status in DueStatus.values)
-                  _statusFilter(label: status.label, status: status),
-              ],
-            ),
-            const SizedBox(height: 8),
-            if (filteredDues.isEmpty)
-              const Center(child: Text('No dues match this filter.')),
-            for (final due in filteredDues) _dueCard(context, due),
           ],
+          Wrap(
+            spacing: 8,
+            children: [
+              _statusFilter(label: 'All', status: null),
+              for (final status in DueStatus.values)
+                _statusFilter(label: status.label, status: status),
+            ],
+          ),
+          const SizedBox(height: 8),
+        ];
+        final isUnfiltered = _showsEnrollmentFilters
+            ? _selectedKittyId == null && _selectedMemberId == null
+            : widget.kittyId == null && widget.memberId == null;
+        final emptyMessage = filteredDues.isNotEmpty
+            ? null
+            : dues.isEmpty
+            ? isUnfiltered
+                  ? 'Enroll a slot to create installment dues.'
+                  : 'No installment dues match this context.'
+            : 'No dues match this filter.';
+        return ListView.builder(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          itemCount:
+              header.length + (emptyMessage == null ? filteredDues.length : 1),
+          itemBuilder: (context, index) {
+            if (index < header.length) {
+              return header[index];
+            }
+            if (emptyMessage != null) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 48),
+                child: Center(
+                  child: Text(emptyMessage, textAlign: TextAlign.center),
+                ),
+              );
+            }
+            return _dueCard(context, filteredDues[index - header.length]);
+          },
         );
       },
     );

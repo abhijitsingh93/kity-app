@@ -46,11 +46,7 @@ void main() {
       ),
     );
 
-    final cycles =
-        await (database.select(database.kittyCycles)
-              ..where((cycle) => cycle.kittyId.equals('retail'))
-              ..orderBy([(cycle) => OrderingTerm.asc(cycle.cycleNumber)]))
-            .get();
+    final cycles = await repository.getCycles('retail');
     expect(cycles.last.isFreeInstallment, isTrue);
     expect(cycles.last.retailBonusPaise, 10000);
     expect(
@@ -137,6 +133,14 @@ void main() {
       ))?.cashValuePaise,
       255000,
     );
+    final details = await valuations.getForKitty('gold');
+    expect(details, hasLength(2));
+    expect(
+      details.map((detail) => '${detail.cycleNumber}:${detail.slotNumber}'),
+      ['1:1', '1:2'],
+    );
+    expect(details.first.valuation.goldRatePaisePerGram, 650000);
+    expect(details.last.valuation.cashValuePaise, 255000);
   });
 
   test('records redemption only after the configured cycle dates', () async {

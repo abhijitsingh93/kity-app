@@ -42,9 +42,8 @@ void main() {
       ],
     );
 
-    final snapshot = await DashboardRepository(database).load(
-      now: DateTime.utc(2026, 1, 15),
-    );
+    final snapshot = await DashboardRepository(database)
+        .load(now: DateTime.utc(2026, 1, 15));
     expect(snapshot.activeKitties, 1);
     expect(snapshot.monthlyTargetPaise, 10000);
     expect(snapshot.monthlyCollectedPaise, 0);
@@ -59,10 +58,37 @@ void main() {
       mode: PaymentMode.cash,
     );
 
-    final refreshed = await DashboardRepository(database).load(
-      now: DateTime.utc(2026, 1, 15),
-    );
+    final refreshed = await DashboardRepository(database)
+        .load(now: DateTime.utc(2026, 1, 15));
     expect(refreshed.monthlyCollectedPaise, 4000);
     expect(cycle.cycleNumber, 1);
+  });
+
+  test('upcoming draws keep local dates and include draws due today', () async {
+    final database = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(database.close);
+
+    await KittyRepository(database).save(
+      KittyRecord(
+        id: 'today-kitty',
+        name: 'Today group',
+        mode: KittyMode.luckyDraw,
+        installmentPaise: 10000,
+        cycleCount: 1,
+        frequency: CycleFrequency.monthly,
+        firstDueDate: DateTime(2026, 12, 13),
+        graceDays: 0,
+        createdAt: DateTime(2026, 12, 1),
+      ),
+    );
+
+    final snapshot = await DashboardRepository(database)
+        .load(now: DateTime(2026, 12, 13, 18));
+
+    expect(snapshot.upcomingDraws, hasLength(1));
+    expect(snapshot.upcomingDraws.single.dueAt.isUtc, isFalse);
+    expect(snapshot.upcomingDraws.single.dueAt.year, 2026);
+    expect(snapshot.upcomingDraws.single.dueAt.month, 12);
+    expect(snapshot.upcomingDraws.single.dueAt.day, 13);
   });
 }

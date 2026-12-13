@@ -8,11 +8,13 @@ class AuctionCyclesPage extends StatefulWidget {
   const AuctionCyclesPage({
     required this.kitty,
     required this.repository,
+    this.cycleNumber,
     super.key,
   });
 
   final KittyRecord kitty;
   final AuctionRepository repository;
+  final int? cycleNumber;
 
   @override
   State<AuctionCyclesPage> createState() => _AuctionCyclesPageState();
@@ -48,7 +50,13 @@ class _AuctionCyclesPageState extends State<AuctionCyclesPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text('${widget.kitty.name} auctions')),
+      appBar: AppBar(
+        title: Text(
+          widget.cycleNumber == null
+              ? '${widget.kitty.name} auctions'
+              : '${widget.kitty.name} · Cycle ${widget.cycleNumber} auction',
+        ),
+      ),
       body: FutureBuilder<List<AuctionCycle>>(
         future: _cycles,
         builder: (context, snapshot) {
@@ -60,7 +68,13 @@ class _AuctionCyclesPageState extends State<AuctionCyclesPage> {
           if (!snapshot.hasData) {
             return const Center(child: CircularProgressIndicator());
           }
-          final cycles = snapshot.data!;
+          final cycles = snapshot.data!
+              .where(
+                (cycle) =>
+                    widget.cycleNumber == null ||
+                    cycle.cycleNumber == widget.cycleNumber,
+              )
+              .toList();
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [for (final cycle in cycles) _cycleCard(context, cycle)],

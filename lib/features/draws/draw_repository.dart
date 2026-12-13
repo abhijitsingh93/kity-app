@@ -31,6 +31,18 @@ class DrawCycleResult {
   final bool isLocked;
 }
 
+class MemberDrawActivity {
+  const MemberDrawActivity({
+    required this.kittyId,
+    required this.kittyName,
+    required this.result,
+  });
+
+  final String kittyId;
+  final String kittyName;
+  final DrawCycleResult result;
+}
+
 class DrawRepository {
   DrawRepository(this._database);
 
@@ -47,6 +59,35 @@ class DrawRepository {
       results.add(await _resultFor(cycle));
     }
     return results;
+  }
+
+  Future<List<MemberDrawActivity>> getWinsForMember(String memberId) async {
+    final query =
+        _database.select(_database.kittyCycles).join([
+            innerJoin(
+              _database.kitties,
+              _database.kitties.id.equalsExp(_database.kittyCycles.kittyId),
+            ),
+          ])
+          ..where(_database.kittyCycles.winnerMemberId.equals(memberId))
+          ..orderBy([
+            OrderingTerm.desc(_database.kittyCycles.dueAt),
+            OrderingTerm.asc(_database.kitties.name),
+          ]);
+
+    final activities = <MemberDrawActivity>[];
+    for (final row in await query.get()) {
+      final cycle = row.readTable(_database.kittyCycles);
+      final kitty = row.readTable(_database.kitties);
+      activities.add(
+        MemberDrawActivity(
+          kittyId: kitty.id,
+          kittyName: kitty.name,
+          result: await _resultFor(cycle),
+        ),
+      );
+    }
+    return activities;
   }
 
   Future<List<DrawMember>> getEligibleMembers({

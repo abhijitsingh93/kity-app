@@ -2,19 +2,26 @@ import 'package:material_ui/material_ui.dart';
 
 import 'dart:math';
 
+import '../../core/database/app_database.dart';
 import '../../core/domain/cycle_schedule.dart';
 import '../../core/domain/money.dart';
+import '../../core/platform/device_integrations.dart';
+import '../backup/profile_export_action.dart';
+import '../backup/profile_export_service.dart';
 import '../draws/auction_pages.dart';
 import '../draws/auction_repository.dart';
 import '../draws/draw_pages.dart';
 import '../draws/draw_repository.dart';
 import '../draws/payout_pages.dart';
 import '../draws/payout_repository.dart';
+import '../overview/detail_pages.dart';
 import 'kitty_model.dart';
+import 'kitty_redemption_action.dart';
 import 'kitty_repository.dart';
 
 class KittyListPage extends StatefulWidget {
   const KittyListPage({
+    required this.database,
     required this.repository,
     required this.auctionRepository,
     required this.drawRepository,
@@ -22,6 +29,7 @@ class KittyListPage extends StatefulWidget {
     super.key,
   });
 
+  final AppDatabase database;
   final KittyRepository repository;
   final AuctionRepository auctionRepository;
   final DrawRepository drawRepository;
@@ -42,6 +50,25 @@ class _KittyListPageState extends State<KittyListPage> {
 
   void _reload() {
     _kitties = widget.repository.getAll();
+  }
+
+  Future<void> _exportProfile(KittyRecord kitty) async {
+    final service = ProfileExportService(widget.database, DocumentFactory());
+    final outcome = await ProfileExportAction().export(
+      context: context,
+      fileName: 'kitty-${kitty.name}',
+      successMessage: 'Kitty profile exported.',
+      generate: (format) => switch (format) {
+        ProfileExportFormat.pdf => service.createKittyPdf(kittyId: kitty.id),
+        ProfileExportFormat.excel => service.createKittyWorkbook(
+          kittyId: kitty.id,
+        ),
+      },
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(outcome.message)));
   }
 
   Future<void> _openForm([KittyRecord? kitty]) async {
@@ -136,11 +163,19 @@ class _KittyListPageState extends State<KittyListPage> {
                         _markRedeemed(kitty);
                       } else if (action == 'payouts') {
                         _openPayouts(kitty);
+                      } else if (action == 'details') {
+                        _openDetails(kitty);
                       } else if (action == 'delete') {
                         _deleteKitty(kitty);
+                      } else if (action == 'export') {
+                        _exportProfile(kitty);
                       }
                     },
                     itemBuilder: (context) => [
+                      const PopupMenuItem(
+                        value: 'details',
+                        child: Text('View details'),
+                      ),
                       const PopupMenuItem(
                         value: 'edit',
                         child: Text('Edit kitty'),
@@ -159,6 +194,10 @@ class _KittyListPageState extends State<KittyListPage> {
                       const PopupMenuItem(
                         value: 'delete',
                         child: Text('Delete kitty'),
+                      ),
+                      const PopupMenuItem(
+                        value: 'export',
+                        child: Text('Export profile'),
                       ),
                     ],
                   ),
@@ -200,6 +239,15 @@ class _KittyListPageState extends State<KittyListPage> {
     );
   }
 
+  Future<void> _openDetails(KittyRecord kitty) {
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) =>
+            KittyDetailPage(database: widget.database, kitty: kitty),
+      ),
+    );
+  }
+
   Future<void> _deleteKitty(KittyRecord kitty) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -226,45 +274,21 @@ class _KittyListPageState extends State<KittyListPage> {
         if (mounted) setState(_reload);
       } on ArgumentError catch (error) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(error.message.toString())),
-          );
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(error.message.toString())));
         }
       }
     }
   }
 
   Future<void> _markRedeemed(KittyRecord kitty) async {
-    final confirmed = await showDialog<bool>(
+    final redeemed = await confirmAndMarkKittyRedeemed(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Mark scheme redeemed?'),
-        content: Text('Record ${kitty.name} as redeemed.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Confirm'),
-          ),
-        ],
-      ),
+      repository: widget.repository,
+      kitty: kitty,
     );
-    if (confirmed == true) {
-      try {
-        await widget.repository.markRedeemed(kitty.id, DateTime.now());
-        if (mounted) {
-          setState(_reload);
-        }
-      } on StateError catch (error) {
-        if (mounted) {
-          ScaffoldMessenger.of(context)
-            ..hideCurrentSnackBar()
-            ..showSnackBar(SnackBar(content: Text(error.message.toString())));
-        }
-      }
+    if (redeemed && mounted) {
+      setState(_reload);
     }
   }
 }

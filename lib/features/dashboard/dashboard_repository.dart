@@ -36,9 +36,10 @@ class DashboardRepository {
   final AppDatabase _database;
 
   Future<DashboardSnapshot> load({DateTime? now}) async {
-    final reference = (now ?? DateTime.now()).toUtc();
-    final monthStart = DateTime.utc(reference.year, reference.month);
-    final nextMonth = DateTime.utc(reference.year, reference.month + 1);
+    final reference = (now ?? DateTime.now()).toLocal();
+    final monthStart = DateTime(reference.year, reference.month);
+    final nextMonth = DateTime(reference.year, reference.month + 1);
+    final todayStart = DateTime(reference.year, reference.month, reference.day);
 
     final activeKitties = await (_database.select(
       _database.kitties,
@@ -46,43 +47,41 @@ class DashboardRepository {
 
     var monthlyTargetPaise = 0;
     for (final kitty in activeKitties) {
-      final slots = await (_database.select(
-        _database.kittySlots,
-      )..where(
-        (row) => row.kittyId.equals(kitty.id) & row.isActive.equals(true),
-      ))
-          .get();
-      final cycleCount = await (_database.select(
-        _database.kittyCycles,
-      )..where(
-        (row) =>
-            row.kittyId.equals(kitty.id) &
-            row.dueAt.isBiggerOrEqual(
-              Constant(monthStart.millisecondsSinceEpoch),
-            ) &
-            row.dueAt.isSmallerThan(
-              Constant(nextMonth.millisecondsSinceEpoch),
-            ),
-      ))
-          .get();
+      final slots =
+          await (_database.select(_database.kittySlots)..where(
+                (row) =>
+                    row.kittyId.equals(kitty.id) & row.isActive.equals(true),
+              ))
+              .get();
+      final cycleCount =
+          await (_database.select(_database.kittyCycles)..where(
+                (row) =>
+                    row.kittyId.equals(kitty.id) &
+                    row.dueAt.isBiggerOrEqual(
+                      Constant(monthStart.millisecondsSinceEpoch),
+                    ) &
+                    row.dueAt.isSmallerThan(
+                      Constant(nextMonth.millisecondsSinceEpoch),
+                    ),
+              ))
+              .get();
       if (cycleCount.isNotEmpty) {
-        monthlyTargetPaise += kitty.installmentPaise * slots.length *
-            cycleCount.length;
+        monthlyTargetPaise +=
+            kitty.installmentPaise * slots.length * cycleCount.length;
       }
     }
 
-    final payments = await (_database.select(
-      _database.payments,
-    )..where(
-      (row) =>
-          row.paidAt.isBiggerOrEqual(
-            Constant(monthStart.millisecondsSinceEpoch),
-          ) &
-          row.paidAt.isSmallerThan(
-            Constant(nextMonth.millisecondsSinceEpoch),
-          ),
-    ))
-        .get();
+    final payments =
+        await (_database.select(_database.payments)..where(
+              (row) =>
+                  row.paidAt.isBiggerOrEqual(
+                    Constant(monthStart.millisecondsSinceEpoch),
+                  ) &
+                  row.paidAt.isSmallerThan(
+                    Constant(nextMonth.millisecondsSinceEpoch),
+                  ),
+            ))
+            .get();
     final monthlyCollectedPaise = payments.fold<int>(
       0,
       (total, payment) => total + payment.amountPaise,
@@ -97,10 +96,8 @@ class DashboardRepository {
       final kitty = await (_database.select(
         _database.kitties,
       )..where((row) => row.id.equals(cycle.kittyId))).getSingle();
-      final graceEnd = DateTime.fromMillisecondsSinceEpoch(
-        cycle.dueAt,
-        isUtc: true,
-      ).add(Duration(days: kitty.graceDays));
+      final graceEnd = DateTime.fromMillisecondsSinceEpoch(cycle.dueAt)
+          .add(Duration(days: kitty.graceDays));
       if (!reference.isBefore(graceEnd)) {
         final paymentsForDue = await (_database.select(
           _database.payments,
@@ -113,16 +110,15 @@ class DashboardRepository {
       }
     }
 
-    final upcoming = await (_database.select(
-      _database.kittyCycles,
-    )..where(
-      (row) =>
-          row.dueAt.isBiggerOrEqual(
-            Constant(reference.millisecondsSinceEpoch),
-          ) &
-          row.winnerMemberId.isNull(),
-    ))
-        .get();
+    final upcoming =
+        await (_database.select(_database.kittyCycles)..where(
+              (row) =>
+                  row.dueAt.isBiggerOrEqual(
+                    Constant(todayStart.millisecondsSinceEpoch),
+                  ) &
+                  row.winnerMemberId.isNull(),
+            ))
+            .get();
     upcoming.sort((a, b) => a.dueAt.compareTo(b.dueAt));
     final upcomingDraws = <UpcomingDraw>[];
     for (final cycle in upcoming.take(5)) {
@@ -134,7 +130,7 @@ class DashboardRepository {
           UpcomingDraw(
             kittyName: kitty.name,
             cycleNumber: cycle.cycleNumber,
-            dueAt: DateTime.fromMillisecondsSinceEpoch(cycle.dueAt, isUtc: true),
+            dueAt: DateTime.fromMillisecondsSinceEpoch(cycle.dueAt),
           ),
         );
       }

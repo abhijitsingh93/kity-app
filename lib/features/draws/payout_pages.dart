@@ -16,11 +16,13 @@ class PayoutCyclesPage extends StatefulWidget {
   const PayoutCyclesPage({
     required this.kitty,
     required this.repository,
+    this.cycleNumber,
     super.key,
   });
 
   final KittyRecord kitty;
   final PayoutRepository repository;
+  final int? cycleNumber;
 
   @override
   State<PayoutCyclesPage> createState() => _PayoutCyclesPageState();
@@ -99,7 +101,13 @@ class _PayoutCyclesPageState extends State<PayoutCyclesPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text('${widget.kitty.name} payouts')),
+      appBar: AppBar(
+        title: Text(
+          widget.cycleNumber == null
+              ? '${widget.kitty.name} payouts'
+              : '${widget.kitty.name} · Cycle ${widget.cycleNumber} payout',
+        ),
+      ),
       body: FutureBuilder<List<PayoutCycleSummary>>(
         future: _cycles,
         builder: (context, snapshot) {
@@ -111,9 +119,16 @@ class _PayoutCyclesPageState extends State<PayoutCyclesPage> {
           if (!snapshot.hasData) {
             return const Center(child: CircularProgressIndicator());
           }
+          final cycles = snapshot.data!
+              .where(
+                (cycle) =>
+                    widget.cycleNumber == null ||
+                    cycle.cycleNumber == widget.cycleNumber,
+              )
+              .toList();
           return ListView(
             padding: const EdgeInsets.all(16),
-            children: [for (final cycle in snapshot.data!) _cycleCard(cycle)],
+            children: [for (final cycle in cycles) _cycleCard(cycle)],
           );
         },
       ),
@@ -298,14 +313,15 @@ class _PayoutFormDialogState extends State<_PayoutFormDialog> {
 
   Future<void> _pickAttachment({required bool signature}) async {
     try {
-      final result = await FilePicker.pickFiles(
-        type: FileType.image,
-      );
+      final result = await FilePicker.pickFiles(type: FileType.image);
       if (result.isEmpty) return;
       final file = result.single;
-      final bytes =
-          file.path == null ? null : await File(file.path!).readAsBytes();
-      if (bytes == null) throw StateError('The selected image could not be read.');
+      final bytes = file.path == null
+          ? null
+          : await File(file.path!).readAsBytes();
+      if (bytes == null) {
+        throw StateError('The selected image could not be read.');
+      }
       final documents = await getApplicationDocumentsDirectory();
       final directory = Directory(
         '${documents.path}${Platform.pathSeparator}payout_attachments',

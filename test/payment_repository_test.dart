@@ -149,6 +149,55 @@ void main() {
   });
 
   test(
+    'read-only kitty/member due query does not persist penalty updates',
+    () async {
+      final database = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(database.close);
+      await KittyRepository(database)
+          .save(_kitty(lateFeeKind: 'fixed', lateFeePaise: 250));
+      await KittyRepository(database).save(_kitty(id: 'other-kitty'));
+      final members = MemberRepository(database);
+      await members.save(_member(id: 'member-a'));
+      await members.save(_member(id: 'member-b'));
+      final enrollments = EnrollmentRepository(database);
+      for (final entry in [('member-a', 1), ('member-b', 2)]) {
+        await enrollments.createSlot(
+          kittyId: 'kitty',
+          slotNumber: entry.$2,
+          holders: [
+            SlotHolderInput(memberId: entry.$1, shareBasisPoints: 10000),
+          ],
+        );
+      }
+      await enrollments.createSlot(
+        kittyId: 'other-kitty',
+        slotNumber: 1,
+        holders: const [
+          SlotHolderInput(memberId: 'member-a', shareBasisPoints: 10000),
+        ],
+      );
+
+      final repository = PaymentRepository(database);
+      final dues = await repository.getDues(
+        kittyId: 'kitty',
+        memberId: 'member-a',
+        asOf: DateTime(2026, 1, 4),
+        refreshPenalties: false,
+      );
+
+      expect(dues, hasLength(3));
+      expect(dues.every((due) => due.memberName == 'Asha'), isTrue);
+      final overdue = dues.singleWhere((due) => due.cycleNumber == 1);
+      expect(overdue.status, DueStatus.overdue);
+      expect(overdue.due.penaltyPaise, 250);
+      final storedDue = await (database.select(
+        database.installmentDues,
+      )..where((row) => row.id.equals(overdue.due.id))).getSingle();
+      expect(storedDue.penaltyPaise, 0);
+    },
+  );
+
+  test(
     'does not charge on-time payments but retains a fee for late payment',
     () async {
       final database = AppDatabase.forTesting(NativeDatabase.memory());
@@ -255,20 +304,162 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('No dues match this filter.'), findsOneWidget);
   });
+
+  testWidgets(
+    'ledger member filter lists unique members for the selected kitty',
+    (tester) async {
+      final database = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(database.close);
+      await KittyRepository(database)
+          .save(_kitty(id: 'kitty-a', name: 'Kitty A', cycleCount: 1));
+      await KittyRepository(database)
+          .save(_kitty(id: 'kitty-b', name: 'Kitty B', cycleCount: 1));
+      final members = MemberRepository(database);
+      await members.save(_member(id: 'member-a', name: 'Asha'));
+      await members.save(_member(id: 'member-b', name: 'Bela'));
+      await members.save(_member(id: 'member-c', name: 'Unassigned'));
+      final enrollments = EnrollmentRepository(database);
+      await enrollments.createSlot(
+        kittyId: 'kitty-a',
+        slotNumber: 1,
+        holders: const [
+          SlotHolderInput(memberId: 'member-a', shareBasisPoints: 5000),
+          SlotHolderInput(memberId: 'member-b', shareBasisPoints: 5000),
+        ],
+      );
+      await enrollments.createSlot(
+        kittyId: 'kitty-a',
+        slotNumber: 2,
+        holders: const [
+          SlotHolderInput(memberId: 'member-a', shareBasisPoints: 10000),
+        ],
+      );
+      await enrollments.createSlot(
+        kittyId: 'kitty-b',
+        slotNumber: 1,
+        holders: const [
+          SlotHolderInput(memberId: 'member-b', shareBasisPoints: 10000),
+        ],
+      );
+      final payments = PaymentRepository(database);
+      final paidDue = (await payments.getDues(
+        kittyId: 'kitty-a',
+        refreshPenalties: false,
+      )).singleWhere((due) => due.memberName == 'Asha' && due.slotNumber == 2);
+      await payments.recordPayment(
+        dueId: paidDue.due.id,
+        amountPaise: paidDue.outstandingPaise,
+        paidAt: DateTime(2026, 12, 13),
+        mode: PaymentMode.cash,
+      );
+
+      await tester.pumpWidget(KittyManagerApp(database: database));
+      await tester.tap(find.text('Ledger'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('All kitties'), findsOneWidget);
+      expect(find.byKey(const ValueKey('ledger-member-filter')), findsNothing);
+      final kittyFilter = find.byKey(const ValueKey('ledger-kitty-filter'));
+      await tester.scrollUntilVisible(
+        find.text('Kitty B · Cycle 1'),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Kitty B · Cycle 1'), findsOneWidget);
+      await tester.drag(find.byType(ListView).first, const Offset(0, 1000));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(kittyFilter);
+      await tester.tap(kittyFilter);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Kitty A').last);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Kitty A · Cycle 1'), findsWidgets);
+      expect(find.text('Kitty B · Cycle 1'), findsNothing);
+
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Paid'));
+      await tester.pumpAndSettle();
+      expect(find.text('Asha · Slot 2'), findsOneWidget);
+      expect(find.text('Kitty B · Cycle 1'), findsNothing);
+      await tester.tap(find.widgetWithText(ChoiceChip, 'All'));
+      await tester.pumpAndSettle();
+
+      final memberFilter = find.byKey(const ValueKey('ledger-member-filter'));
+      expect(memberFilter, findsOneWidget);
+      expect(
+        tester
+            .widget<DropdownButtonFormField<String?>>(memberFilter)
+            .initialValue,
+        isNull,
+      );
+      await tester.tap(memberFilter);
+      await tester.pumpAndSettle();
+      expect(find.text('Asha'), findsOneWidget);
+      expect(find.text('Bela'), findsOneWidget);
+      expect(find.text('Unassigned'), findsNothing);
+      await tester.tap(find.text('Asha').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Asha · Slot 1'), findsOneWidget);
+      expect(find.text('Bela · Slot 1'), findsNothing);
+      expect(find.text('Kitty B · Cycle 1'), findsNothing);
+
+      await tester.ensureVisible(kittyFilter);
+      await tester.tap(kittyFilter);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Kitty B').last);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<DropdownButtonFormField<String?>>(memberFilter)
+            .initialValue,
+        isNull,
+      );
+      expect(find.text('Kitty B · Cycle 1'), findsOneWidget);
+      expect(find.text('Kitty A · Cycle 1'), findsNothing);
+      await tester.tap(memberFilter);
+      await tester.pumpAndSettle();
+      expect(find.text('Asha'), findsNothing);
+      expect(find.text('Bela'), findsOneWidget);
+      await tester.tap(find.text('All members').last);
+      await tester.pumpAndSettle();
+
+      await tester.tap(kittyFilter);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('All kitties').last);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('ledger-member-filter')), findsNothing);
+      expect(
+        tester
+            .widget<DropdownButtonFormField<String?>>(
+              find.byKey(const ValueKey('ledger-kitty-filter')),
+            )
+            .initialValue,
+        isNull,
+      );
+      await tester.scrollUntilVisible(
+        find.text('Kitty B · Cycle 1'),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Kitty B · Cycle 1'), findsOneWidget);
+    },
+  );
 }
 
 KittyRecord _kitty({
+  String id = 'kitty',
+  String? name,
+  int cycleCount = 3,
   int graceDays = 0,
   String? lateFeeKind,
   int? lateFeePaise,
   int? lateFeeBasisPoints,
 }) {
   return KittyRecord(
-    id: 'kitty',
-    name: 'Monthly group',
+    id: id,
+    name: name ?? 'Monthly group',
     mode: KittyMode.luckyDraw,
     installmentPaise: 10000,
-    cycleCount: 3,
+    cycleCount: cycleCount,
     frequency: CycleFrequency.monthly,
     firstDueDate: DateTime(2026, 1, 1),
     graceDays: graceDays,
@@ -279,10 +470,6 @@ KittyRecord _kitty({
   );
 }
 
-MemberRecord _member() {
-  return MemberRecord(
-    id: 'member',
-    name: 'Asha',
-    createdAt: DateTime(2025, 12, 1),
-  );
+MemberRecord _member({String id = 'member', String name = 'Asha'}) {
+  return MemberRecord(id: id, name: name, createdAt: DateTime(2025, 12, 1));
 }

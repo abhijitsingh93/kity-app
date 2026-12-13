@@ -5,6 +5,7 @@ import 'package:kitty_manager/core/database/app_database.dart';
 import 'package:kitty_manager/core/domain/cycle_schedule.dart';
 import 'package:kitty_manager/features/kitties/kitty_model.dart';
 import 'package:kitty_manager/features/kitties/kitty_repository.dart';
+import 'package:kitty_manager/features/ledger/payment_repository.dart';
 import 'package:kitty_manager/features/members/enrollment_repository.dart';
 import 'package:kitty_manager/features/members/member_model.dart';
 import 'package:kitty_manager/features/members/member_reliability_repository.dart';
@@ -100,6 +101,133 @@ void main() {
     },
   );
 
+  test('lists distinct member shares for the selected kitty slots', () async {
+    final database = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(database.close);
+    final kitties = KittyRepository(database);
+    await kitties.save(_kitty(id: 'kitty-a'));
+    await kitties.save(_kitty(id: 'kitty-b', status: 'completed'));
+    final members = MemberRepository(database);
+    await members.save(_member(id: 'member-a'));
+    await members.save(_member(id: 'member-b'));
+    final enrollments = EnrollmentRepository(database);
+
+    final inactiveSlotId = await enrollments.createSlot(
+      kittyId: 'kitty-a',
+      slotNumber: 1,
+      holders: const [
+        SlotHolderInput(memberId: 'member-a', shareBasisPoints: 6000),
+        SlotHolderInput(memberId: 'member-b', shareBasisPoints: 4000),
+      ],
+    );
+    await enrollments.createSlot(
+      kittyId: 'kitty-a',
+      slotNumber: 2,
+      holders: const [
+        SlotHolderInput(memberId: 'member-a', shareBasisPoints: 10000),
+      ],
+    );
+    await enrollments.createSlot(
+      kittyId: 'kitty-b',
+      slotNumber: 1,
+      holders: const [
+        SlotHolderInput(memberId: 'member-a', shareBasisPoints: 10000),
+      ],
+    );
+    await (database.update(database.kittySlots)
+          ..where((slot) => slot.id.equals(inactiveSlotId)))
+        .write(const KittySlotsCompanion(isActive: Value(false)));
+
+    final holders = await enrollments.getSlotHoldersForKitty('kitty-a');
+
+    expect(holders, hasLength(3));
+    expect(
+      holders
+          .map(
+            (holder) =>
+                '${holder.slotNumber}:${holder.memberId}:'
+                '${holder.shareBasisPoints}',
+          )
+          .toList(),
+      ['1:member-a:6000', '1:member-b:4000', '2:member-a:10000'],
+    );
+    expect(holders.map((holder) => holder.slotId).toSet(), hasLength(2));
+
+    final memberSlots = await enrollments.getSlotHoldersForMember('member-a');
+    expect(memberSlots, hasLength(3));
+    expect(memberSlots.map((slot) => '${slot.kittyId}:${slot.slotNumber}'), [
+      'kitty-a:1',
+      'kitty-a:2',
+      'kitty-b:1',
+    ]);
+    expect(memberSlots.map((slot) => slot.shareBasisPoints), [
+      6000,
+      10000,
+      10000,
+    ]);
+    expect(memberSlots.map((slot) => slot.isSlotActive), [false, true, true]);
+    expect(memberSlots.map((slot) => slot.kittyStatus), [
+      'active',
+      'active',
+      'completed',
+    ]);
+    final dues = await PaymentRepository(database)
+        .getDues(memberId: 'member-a', refreshPenalties: false);
+    expect(dues, hasLength(9));
+    expect(
+      dues
+          .where((due) => due.kittyId == 'kitty-a')
+          .map((due) => due.due.amountPaise)
+          .toSet(),
+      {6000, 10000},
+    );
+    expect(
+      dues
+          .where((due) => due.kittyId == 'kitty-b')
+          .map((due) => due.due.amountPaise)
+          .toSet(),
+      {10000},
+    );
+    final selectedDue = dues.firstWhere((due) => due.kittyId == 'kitty-a');
+    final payments = PaymentRepository(database);
+    await payments.recordPayment(
+      dueId: selectedDue.due.id,
+      amountPaise: 1000,
+      paidAt: DateTime(2026, 1, 1),
+      mode: PaymentMode.cash,
+    );
+    final duesAfterPayment = await payments.getDues(
+      memberId: 'member-a',
+      refreshPenalties: false,
+    );
+    expect(
+      duesAfterPayment
+          .singleWhere((due) => due.due.id == selectedDue.due.id)
+          .amountPaidPaise,
+      1000,
+    );
+    expect(
+      duesAfterPayment
+          .where((due) => due.kittyId == 'kitty-b')
+          .every((due) => due.amountPaidPaise == 0),
+      isTrue,
+    );
+  });
+
+  test(
+    'returns an empty list for a member without kitty associations',
+    () async {
+      final database = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(database.close);
+      await MemberRepository(database).save(_member(id: 'member-a'));
+
+      final associations = await EnrollmentRepository(database)
+          .getSlotHoldersForMember('member-a');
+
+      expect(associations, isEmpty);
+    },
+  );
+
   test('stores member reliability history in chronological order', () async {
     final database = AppDatabase.forTesting(NativeDatabase.memory());
     addTearDown(database.close);
@@ -121,7 +249,11 @@ void main() {
   });
 }
 
-KittyRecord _kitty({required String id, int installmentPaise = 10000}) {
+KittyRecord _kitty({
+  required String id,
+  int installmentPaise = 10000,
+  String status = 'active',
+}) {
   return KittyRecord(
     id: id,
     name: id,
@@ -132,6 +264,7 @@ KittyRecord _kitty({required String id, int installmentPaise = 10000}) {
     firstDueDate: DateTime(2026, 1, 1),
     graceDays: 0,
     createdAt: DateTime(2025, 12, 1),
+    status: status,
   );
 }
 

@@ -56,6 +56,24 @@ class PayoutCycleSummary {
   final Map<String, int> allocationsByHolderId;
 }
 
+class MemberPayoutActivity {
+  const MemberPayoutActivity({
+    required this.kittyId,
+    required this.kittyName,
+    required this.cycleNumber,
+    required this.slotNumber,
+    required this.payout,
+    required this.allocationPaise,
+  });
+
+  final String kittyId;
+  final String kittyName;
+  final int cycleNumber;
+  final int slotNumber;
+  final Payout payout;
+  final int allocationPaise;
+}
+
 class PayoutRepository {
   PayoutRepository(this._database);
 
@@ -111,6 +129,61 @@ class PayoutRepository {
       );
     }
     return results;
+  }
+
+  Future<List<MemberPayoutActivity>> getActivitiesForMember(
+    String memberId,
+  ) async {
+    final query =
+        _database.select(_database.payouts).join([
+            innerJoin(
+              _database.payoutAllocations,
+              _database.payoutAllocations.payoutId.equalsExp(
+                _database.payouts.id,
+              ),
+            ),
+            innerJoin(
+              _database.slotHolders,
+              _database.slotHolders.id.equalsExp(
+                _database.payoutAllocations.slotHolderId,
+              ),
+            ),
+            innerJoin(
+              _database.kittySlots,
+              _database.kittySlots.id.equalsExp(_database.slotHolders.slotId),
+            ),
+            innerJoin(
+              _database.kittyCycles,
+              _database.kittyCycles.id.equalsExp(_database.payouts.cycleId),
+            ),
+            innerJoin(
+              _database.kitties,
+              _database.kitties.id.equalsExp(_database.kittyCycles.kittyId),
+            ),
+          ])
+          ..where(_database.slotHolders.memberId.equals(memberId))
+          ..orderBy([
+            OrderingTerm.desc(_database.payouts.paidAt),
+            OrderingTerm.asc(_database.kitties.name),
+          ]);
+
+    return (await query.get())
+        .map((row) {
+          final payout = row.readTable(_database.payouts);
+          final allocation = row.readTable(_database.payoutAllocations);
+          final slot = row.readTable(_database.kittySlots);
+          final cycle = row.readTable(_database.kittyCycles);
+          final kitty = row.readTable(_database.kitties);
+          return MemberPayoutActivity(
+            kittyId: kitty.id,
+            kittyName: kitty.name,
+            cycleNumber: cycle.cycleNumber,
+            slotNumber: slot.slotNumber,
+            payout: payout,
+            allocationPaise: allocation.amountPaise,
+          );
+        })
+        .toList(growable: false);
   }
 
   Future<Payout> recordPayout({

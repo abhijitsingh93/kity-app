@@ -7,16 +7,15 @@ import '../../core/database/app_database.dart';
 import '../../core/platform/device_integrations.dart';
 import '../backup/accounting_export_service.dart';
 import '../backup/backup_service.dart';
+import '../backup/profile_export_action.dart';
+import '../backup/profile_export_service.dart';
 import 'app_lock_service.dart';
 import 'audit_page.dart';
 import '../reminders/reminder_pages.dart';
 import '../reminders/statement_pages.dart';
 
 class SecuritySettingsPage extends StatefulWidget {
-  const SecuritySettingsPage({
-    required this.database,
-    super.key,
-  });
+  const SecuritySettingsPage({required this.database, super.key});
 
   final AppDatabase database;
 
@@ -64,16 +63,18 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
       return;
     }
     try {
-      final bytes = await EncryptedBackupService(
-        widget.database,
-      ).exportBackup(_secretController.text);
+      final bytes = await EncryptedBackupService(widget.database)
+          .exportBackup(_secretController.text);
       final saved = await FilePicker.saveFile(
         fileName: 'kitty-manager-backup.kmb',
         bytes: bytes,
         mimeType: 'application/octet-stream',
       );
-      setState(() => _message =
-          saved == null ? 'Backup export cancelled.' : 'Encrypted backup exported.');
+      setState(
+        () => _message = saved == null
+            ? 'Backup export cancelled.'
+            : 'Encrypted backup exported.',
+      );
     } catch (error) {
       setState(() => _message = 'Backup export failed: $error');
     }
@@ -82,7 +83,9 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
   Future<void> _exportAccounting() async {
     final kitties = await widget.database.select(widget.database.kitties).get();
     if (kitties.isEmpty) {
-      setState(() => _message = 'Create a kitty before exporting accounting records.');
+      setState(
+        () => _message = 'Create a kitty before exporting accounting records.',
+      );
       return;
     }
     try {
@@ -95,8 +98,11 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
         bytes: bytes,
         mimeType: 'text/csv',
       );
-      setState(() => _message =
-          saved == null ? 'Accounting export cancelled.' : 'Accounting CSV exported.');
+      setState(
+        () => _message = saved == null
+            ? 'Accounting export cancelled.'
+            : 'Accounting CSV exported.',
+      );
     } catch (error) {
       setState(() => _message = 'Accounting export failed: $error');
     }
@@ -105,9 +111,12 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
   Future<void> _exportAccountingWorkbook() async {
     final kitties = await widget.database.select(widget.database.kitties).get();
     if (kitties.isEmpty) {
-      setState(() => _message = 'Create a kitty before exporting accounting records.');
+      setState(
+        () => _message = 'Create a kitty before exporting accounting records.',
+      );
       return;
     }
+
     try {
       final bytes = await AccountingExportService(
         widget.database,
@@ -119,11 +128,37 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
         mimeType:
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       );
-      setState(() => _message =
-          saved == null ? 'Workbook export cancelled.' : 'Accounting workbook exported.');
+      setState(
+        () => _message = saved == null
+            ? 'Workbook export cancelled.'
+            : 'Accounting workbook exported.',
+      );
     } catch (error) {
       setState(() => _message = 'Workbook export failed: $error');
     }
+  }
+
+  Future<void> _exportBulkProfiles({
+    required bool members,
+    required ProfileExportFormat format,
+  }) async {
+    final service = ProfileExportService(widget.database, DocumentFactory());
+    final outcome = await ProfileExportAction().export(
+      context: context,
+      format: format,
+      fileName: members ? 'all-member-profiles' : 'all-kitty-profiles',
+      successMessage: members
+          ? 'Member profiles exported.'
+          : 'Kitty profiles exported.',
+      generate: (selected) => switch ((members, selected)) {
+        (true, ProfileExportFormat.pdf) => service.createMemberPdf(),
+        (true, ProfileExportFormat.excel) => service.createMemberWorkbook(),
+        (false, ProfileExportFormat.pdf) => service.createKittyPdf(),
+        (false, ProfileExportFormat.excel) => service.createKittyWorkbook(),
+      },
+    );
+    if (!mounted) return;
+    setState(() => _message = outcome.message);
   }
 
   Future<void> _restoreBackup() async {
@@ -241,6 +276,42 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
           OutlinedButton(
             onPressed: _exportAccountingWorkbook,
             child: const Text('Export selected kitty accounting workbook'),
+          ),
+          const SizedBox(height: 20),
+          const Text(
+            'Profile exports',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+          ),
+          Text(
+            'Member exports include private profile fields. Kitty exports include configuration, roster, and scheduled cycles.',
+          ),
+          OutlinedButton(
+            onPressed: () => _exportBulkProfiles(
+              members: true,
+              format: ProfileExportFormat.pdf,
+            ),
+            child: const Text('Export all member profiles as PDF'),
+          ),
+          OutlinedButton(
+            onPressed: () => _exportBulkProfiles(
+              members: true,
+              format: ProfileExportFormat.excel,
+            ),
+            child: const Text('Export all member profiles as Excel'),
+          ),
+          OutlinedButton(
+            onPressed: () => _exportBulkProfiles(
+              members: false,
+              format: ProfileExportFormat.pdf,
+            ),
+            child: const Text('Export all kitty profiles as PDF'),
+          ),
+          OutlinedButton(
+            onPressed: () => _exportBulkProfiles(
+              members: false,
+              format: ProfileExportFormat.excel,
+            ),
+            child: const Text('Export all kitty profiles as Excel'),
           ),
           const SizedBox(height: 20),
           OutlinedButton(

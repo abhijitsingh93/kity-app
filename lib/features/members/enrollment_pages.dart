@@ -9,9 +9,14 @@ import 'member_model.dart';
 import 'member_repository.dart';
 
 class EnrollmentFormPage extends StatefulWidget {
-  const EnrollmentFormPage({required this.database, super.key});
+  const EnrollmentFormPage({
+    required this.database,
+    this.initialMemberId,
+    super.key,
+  });
 
   final AppDatabase database;
+  final String? initialMemberId;
 
   @override
   State<EnrollmentFormPage> createState() => _EnrollmentFormPageState();
@@ -22,13 +27,14 @@ class _EnrollmentFormPageState extends State<EnrollmentFormPage> {
   late final Future<List<KittyRecord>> _kitties;
   late final Future<List<MemberRecord>> _members;
   final _slotNumber = TextEditingController(text: '1');
-  final List<_HolderDraft> _holders = [_HolderDraft()];
+  late final List<_HolderDraft> _holders;
   String? _kittyId;
   bool _saving = false;
 
   @override
   void initState() {
     super.initState();
+    _holders = [_HolderDraft(memberId: widget.initialMemberId)];
     _kitties = KittyRepository(widget.database).getAll();
     _members = MemberRepository(widget.database).getAll();
   }
@@ -119,6 +125,7 @@ class _EnrollmentFormPageState extends State<EnrollmentFormPage> {
                   padding: const EdgeInsets.all(20),
                   children: [
                     DropdownButtonFormField<String>(
+                      key: const ValueKey('enrollment-kitty'),
                       initialValue: _kittyId,
                       decoration: const InputDecoration(
                         labelText: 'Kitty',
@@ -209,6 +216,7 @@ class _EnrollmentFormPageState extends State<EnrollmentFormPage> {
           Expanded(
             flex: 3,
             child: DropdownButtonFormField<String>(
+              key: ValueKey('enrollment-holder-$index'),
               initialValue: holder.memberId,
               decoration: InputDecoration(
                 labelText: 'Holder ${index + 1}',
@@ -353,7 +361,7 @@ class _InstallmentPreview extends StatelessWidget {
 }
 
 class _HolderDraft {
-  _HolderDraft({String sharePercent = '100'})
+  _HolderDraft({String sharePercent = '100', this.memberId})
     : share = TextEditingController(text: sharePercent);
 
   String? memberId;
