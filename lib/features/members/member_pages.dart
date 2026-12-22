@@ -304,6 +304,9 @@ class _MemberFormPageState extends State<MemberFormPage> {
   }
 
   Future<void> _save() async {
+    if (_saving) {
+      return;
+    }
     if (!_formKey.currentState!.validate()) {
       return;
     }
@@ -319,10 +322,29 @@ class _MemberFormPageState extends State<MemberFormPage> {
       createdAt: existing?.createdAt ?? DateTime.now(),
     );
     setState(() => _saving = true);
-    await widget.repository.save(member);
-    if (mounted) {
-      Navigator.of(context).pop(true);
+    try {
+      await widget.repository.save(member);
+      if (mounted) {
+        Navigator.of(context).pop(true);
+      }
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() => _saving = false);
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(_saveErrorMessage(error))));
+      }
     }
+  }
+
+  String _saveErrorMessage(Object error) {
+    if (error is ArgumentError) {
+      return error.message.toString();
+    }
+    if (error is StateError) {
+      return error.message;
+    }
+    return 'Could not save the member. Please try again.';
   }
 
   @override

@@ -20,6 +20,24 @@ void main() {
       tableNames,
       containsAll(['kitties', 'members', 'kitty_cycles', 'payments']),
     );
+    expect(database.schemaVersion, 2);
+
+    final indexNames = await database
+        .customSelect(
+          "SELECT name FROM sqlite_master WHERE type = 'index'",
+        )
+        .map((row) => row.read<String>('name'))
+        .get();
+    expect(
+      indexNames,
+      containsAll([
+        'kitties_status_created',
+        'members_name',
+        'slot_holders_member',
+        'payout_allocations_slot_holder',
+        'member_reliability_member_time',
+      ]),
+    );
 
     await expectLater(
       database

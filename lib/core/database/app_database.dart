@@ -3,6 +3,7 @@ import 'package:drift_flutter/drift_flutter.dart';
 
 part 'app_database.g.dart';
 
+@TableIndex(name: 'kitties_status_created', columns: {#status, #createdAt})
 class Kitties extends Table {
   TextColumn get id => text()();
   TextColumn get name => text()();
@@ -29,6 +30,7 @@ class Kitties extends Table {
   Set<Column<Object>> get primaryKey => {id};
 }
 
+@TableIndex(name: 'members_name', columns: {#name})
 class Members extends Table {
   TextColumn get id => text()();
   TextColumn get name => text()();
@@ -60,6 +62,7 @@ class KittySlots extends Table {
   ];
 }
 
+@TableIndex(name: 'slot_holders_member', columns: {#memberId, #slotId})
 class SlotHolders extends Table {
   TextColumn get id => text()();
   TextColumn get slotId =>
@@ -170,6 +173,7 @@ class Payouts extends Table {
   ];
 }
 
+@TableIndex(name: 'payout_allocations_slot_holder', columns: {#slotHolderId, #payoutId})
 class PayoutAllocations extends Table {
   TextColumn get id => text()();
   TextColumn get payoutId =>
@@ -224,6 +228,10 @@ class DividendEntries extends Table {
   Set<Column<Object>> get primaryKey => {id};
 }
 
+@TableIndex(
+  name: 'member_reliability_member_time',
+  columns: {#memberId, #createdAt},
+)
 class MemberReliability extends Table {
   TextColumn get id => text()();
   TextColumn get memberId =>
@@ -277,12 +285,35 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (migrator) async {
       await migrator.createAll();
+    },
+    onUpgrade: (migrator, from, to) async {
+      if (from < 2) {
+        await customStatement(
+          'CREATE INDEX IF NOT EXISTS kitties_status_created '
+          'ON kitties (status, created_at)',
+        );
+        await customStatement(
+          'CREATE INDEX IF NOT EXISTS members_name ON members (name)',
+        );
+        await customStatement(
+          'CREATE INDEX IF NOT EXISTS slot_holders_member '
+          'ON slot_holders (member_id, slot_id)',
+        );
+        await customStatement(
+          'CREATE INDEX IF NOT EXISTS payout_allocations_slot_holder '
+          'ON payout_allocations (slot_holder_id, payout_id)',
+        );
+        await customStatement(
+          'CREATE INDEX IF NOT EXISTS member_reliability_member_time '
+          'ON member_reliability (member_id, created_at)',
+        );
+      }
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');

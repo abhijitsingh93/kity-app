@@ -205,26 +205,24 @@ class KittyRepository implements LocalRepository<KittyRecord> {
   }
 
   Future<bool> _scheduleHasFinancialActivity(List<KittyCycle> cycles) async {
-    for (final cycle in cycles) {
-      if (cycle.winnerMemberId != null ||
+    if (cycles.isEmpty) return false;
+    if (cycles.any(
+      (cycle) =>
+          cycle.winnerMemberId != null ||
           cycle.bidDiscountPaise != null ||
-          cycle.payoutPaise != null) {
-        return true;
-      }
-      final dues = await (_database.select(
-        _database.installmentDues,
-      )..where((due) => due.cycleId.equals(cycle.id))).get();
-      if (dues.isNotEmpty) {
-        return true;
-      }
-      final payouts = await (_database.select(
-        _database.payouts,
-      )..where((payout) => payout.cycleId.equals(cycle.id))).get();
-      if (payouts.isNotEmpty) {
-        return true;
-      }
+          cycle.payoutPaise != null,
+    )) {
+      return true;
     }
-    return false;
+    final cycleIds = cycles.map((cycle) => cycle.id).toList(growable: false);
+    final dues = await (_database.select(
+      _database.installmentDues,
+    )..where((due) => due.cycleId.isIn(cycleIds))).get();
+    if (dues.isNotEmpty) return true;
+    final payouts = await (_database.select(
+      _database.payouts,
+    )..where((payout) => payout.cycleId.isIn(cycleIds))).get();
+    return payouts.isNotEmpty;
   }
 
   Future<void> _writeSchedule(

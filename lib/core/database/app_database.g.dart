@@ -6768,9 +6768,21 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $MemberReliabilityTable memberReliability =
       $MemberReliabilityTable(this);
   late final $AuditEntriesTable auditEntries = $AuditEntriesTable(this);
+  late final Index kittiesStatusCreated = Index(
+    'kitties_status_created',
+    'CREATE INDEX kitties_status_created ON kitties (status, created_at)',
+  );
+  late final Index membersName = Index(
+    'members_name',
+    'CREATE INDEX members_name ON members (name)',
+  );
   late final Index slotsKittyActive = Index(
     'slots_kitty_active',
     'CREATE INDEX slots_kitty_active ON kitty_slots (kitty_id, is_active)',
+  );
+  late final Index slotHoldersMember = Index(
+    'slot_holders_member',
+    'CREATE INDEX slot_holders_member ON slot_holders (member_id, slot_id)',
   );
   late final Index cyclesKittyDue = Index(
     'cycles_kitty_due',
@@ -6783,6 +6795,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final Index paymentsDueDate = Index(
     'payments_due_date',
     'CREATE INDEX payments_due_date ON payments (due_id, paid_at)',
+  );
+  late final Index payoutAllocationsSlotHolder = Index(
+    'payout_allocations_slot_holder',
+    'CREATE INDEX payout_allocations_slot_holder ON payout_allocations (slot_holder_id, payout_id)',
+  );
+  late final Index memberReliabilityMemberTime = Index(
+    'member_reliability_member_time',
+    'CREATE INDEX member_reliability_member_time ON member_reliability (member_id, created_at)',
   );
   late final Index auditEntityTime = Index(
     'audit_entity_time',
@@ -6806,10 +6826,15 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     dividendEntries,
     memberReliability,
     auditEntries,
+    kittiesStatusCreated,
+    membersName,
     slotsKittyActive,
+    slotHoldersMember,
     cyclesKittyDue,
     duesCycleHolder,
     paymentsDueDate,
+    payoutAllocationsSlotHolder,
+    memberReliabilityMemberTime,
     auditEntityTime,
   ];
   @override

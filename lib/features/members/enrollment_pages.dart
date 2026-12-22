@@ -49,6 +49,9 @@ class _EnrollmentFormPageState extends State<EnrollmentFormPage> {
   }
 
   Future<void> _save(List<MemberRecord> members) async {
+    if (_saving) {
+      return;
+    }
     if (!_formKey.currentState!.validate()) {
       return;
     }
@@ -75,14 +78,24 @@ class _EnrollmentFormPageState extends State<EnrollmentFormPage> {
       if (mounted) {
         Navigator.of(context).pop(true);
       }
-    } on ArgumentError catch (error) {
+    } on Object catch (error) {
       if (mounted) {
         setState(() => _saving = false);
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(error.message.toString())));
+          ..showSnackBar(SnackBar(content: Text(_saveErrorMessage(error))));
       }
     }
+  }
+
+  String _saveErrorMessage(Object error) {
+    if (error is ArgumentError) {
+      return error.message.toString();
+    }
+    if (error is StateError) {
+      return error.message;
+    }
+    return 'Could not create the enrollment. Please try again.';
   }
 
   @override

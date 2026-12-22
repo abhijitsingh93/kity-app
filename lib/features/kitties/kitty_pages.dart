@@ -395,6 +395,9 @@ class _KittyFormPageState extends State<KittyFormPage> {
   }
 
   Future<void> _save() async {
+    if (_saving) {
+      return;
+    }
     if (!_formKey.currentState!.validate()) {
       return;
     }
@@ -465,14 +468,24 @@ class _KittyFormPageState extends State<KittyFormPage> {
       if (mounted) {
         Navigator.of(context).pop(true);
       }
-    } on StateError catch (error) {
+    } on Object catch (error) {
       if (mounted) {
         setState(() => _saving = false);
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(error.message.toString())));
+          ..showSnackBar(SnackBar(content: Text(_saveErrorMessage(error))));
       }
     }
+  }
+
+  String _saveErrorMessage(Object error) {
+    if (error is ArgumentError) {
+      return error.message.toString();
+    }
+    if (error is StateError) {
+      return error.message;
+    }
+    return 'Could not save the kitty. Please try again.';
   }
 
   @override

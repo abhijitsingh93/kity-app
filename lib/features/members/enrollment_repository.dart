@@ -115,6 +115,7 @@ class EnrollmentRepository {
       final cycles = await (_database.select(
         _database.kittyCycles,
       )..where((cycle) => cycle.kittyId.equals(kittyId))).get();
+      final dues = <Insertable<InstallmentDue>>[];
       for (final cycle in cycles) {
         final slotAmount = cycle.isFreeInstallment ? 0 : kitty.installmentPaise;
         final shares = calculateInstallmentShares(
@@ -122,17 +123,20 @@ class EnrollmentRepository {
           holders: holders,
         );
         for (final share in shares) {
-          await _database
-              .into(_database.installmentDues)
-              .insert(
-                InstallmentDuesCompanion.insert(
-                  id: generateId(),
-                  cycleId: cycle.id,
-                  slotHolderId: holderIds[share.memberId]!,
-                  amountPaise: share.amountPaise,
-                ),
-              );
+          dues.add(
+            InstallmentDuesCompanion.insert(
+              id: generateId(),
+              cycleId: cycle.id,
+              slotHolderId: holderIds[share.memberId]!,
+              amountPaise: share.amountPaise,
+            ),
+          );
         }
+      }
+      if (dues.isNotEmpty) {
+        await _database.batch((batch) {
+          batch.insertAll(_database.installmentDues, dues);
+        });
       }
       return slotId;
     });
