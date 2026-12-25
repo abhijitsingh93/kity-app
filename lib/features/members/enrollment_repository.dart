@@ -149,6 +149,16 @@ class EnrollmentRepository {
         .get();
   }
 
+  Future<int> getNextSlotNumber(String kittyId) async {
+    final slots = await getSlots(kittyId);
+    final usedNumbers = slots.map((slot) => slot.slotNumber).toSet();
+    var nextNumber = 1;
+    while (usedNumbers.contains(nextNumber)) {
+      nextNumber++;
+    }
+    return nextNumber;
+  }
+
   Future<List<SlotHolder>> getHolders(String slotId) {
     return (_database.select(
       _database.slotHolders,

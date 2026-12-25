@@ -4,9 +4,20 @@ import '../../core/domain/money.dart';
 import 'dashboard_repository.dart';
 
 class DashboardPage extends StatefulWidget {
-  const DashboardPage({required this.repository, super.key});
+  const DashboardPage({
+    required this.repository,
+    this.onOpenKitties,
+    this.onOpenMembers,
+    this.onOpenLedger,
+    this.onOpenDraw,
+    super.key,
+  });
 
   final DashboardRepository repository;
+  final VoidCallback? onOpenKitties;
+  final VoidCallback? onOpenMembers;
+  final VoidCallback? onOpenLedger;
+  final void Function(String kittyId, int cycleNumber)? onOpenDraw;
 
   @override
   State<DashboardPage> createState() => _DashboardPageState();
@@ -50,8 +61,10 @@ class _DashboardPageState extends State<DashboardPage> {
           final data = snapshot.data!;
           final progress = data.monthlyTargetPaise == 0
               ? 0.0
-              : (data.monthlyCollectedPaise / data.monthlyTargetPaise)
-                    .clamp(0.0, 1.0);
+              : (data.monthlyCollectedPaise / data.monthlyTargetPaise).clamp(
+                  0.0,
+                  1.0,
+                );
           return ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
@@ -66,11 +79,47 @@ class _DashboardPageState extends State<DashboardPage> {
               const SizedBox(height: 6),
               Text(
                 'Your records stay on this device.',
-                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                  color: colors.onSurfaceVariant,
-                ),
+                style: Theme.of(context).textTheme.bodyLarge
+                    ?.copyWith(color: colors.onSurfaceVariant),
               ),
               const SizedBox(height: 22),
+              if (!data.hasKitties ||
+                  !data.hasMembers ||
+                  !data.hasSlots ||
+                  !data.hasPayments) ...[
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Set up your kitty workspace',
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 12),
+                        _SetupStep(
+                          complete: data.hasKitties,
+                          title: 'Create a kitty',
+                          onTap: widget.onOpenKitties,
+                        ),
+                        _SetupStep(
+                          complete: data.hasMembers && data.hasSlots,
+                          title: 'Add and enroll members',
+                          onTap: widget.onOpenMembers,
+                        ),
+                        _SetupStep(
+                          complete: data.hasPayments,
+                          title: 'Record the first payment',
+                          onTap: widget.onOpenLedger,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+              ],
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(20),
@@ -84,9 +133,7 @@ class _DashboardPageState extends State<DashboardPage> {
                       ),
                       const SizedBox(height: 14),
                       Text(
-                        Money.fromPaise(
-                          data.monthlyCollectedPaise,
-                        ).format(),
+                        Money.fromPaise(data.monthlyCollectedPaise).format(),
                         style: const TextStyle(
                           fontSize: 32,
                           fontWeight: FontWeight.w800,
@@ -118,6 +165,7 @@ class _DashboardPageState extends State<DashboardPage> {
                       label: 'Active kitties',
                       value: '${data.activeKitties}',
                       icon: Icons.groups_outlined,
+                      onTap: widget.onOpenKitties,
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -126,6 +174,7 @@ class _DashboardPageState extends State<DashboardPage> {
                       label: 'Overdue dues',
                       value: '${data.overdueDueCount}',
                       icon: Icons.notifications_none,
+                      onTap: widget.onOpenLedger,
                     ),
                   ),
                 ],
@@ -160,6 +209,12 @@ class _DashboardPageState extends State<DashboardPage> {
                         'Cycle ${draw.cycleNumber} · '
                         '${MaterialLocalizations.of(context).formatMediumDate(draw.dueAt)}',
                       ),
+                      onTap: widget.onOpenDraw == null
+                          ? null
+                          : () => widget.onOpenDraw!(
+                              draw.kittyId,
+                              draw.cycleNumber,
+                            ),
                     ),
                   ),
             ],
@@ -175,35 +230,64 @@ class _MetricCard extends StatelessWidget {
     required this.label,
     required this.value,
     required this.icon,
+    this.onTap,
   });
 
   final String label;
   final String value;
   final IconData icon;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon, color: colors.primary),
-            const SizedBox(height: 10),
-            Text(
-              value,
-              style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: TextStyle(color: colors.onSurfaceVariant),
-            ),
-          ],
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, color: colors.primary),
+              const SizedBox(height: 10),
+              Text(
+                value,
+                style: const TextStyle(
+                  fontSize: 26,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(label, style: TextStyle(color: colors.onSurfaceVariant)),
+            ],
+          ),
         ),
       ),
+    );
+  }
+}
+
+class _SetupStep extends StatelessWidget {
+  const _SetupStep({required this.complete, required this.title, this.onTap});
+
+  final bool complete;
+  final String title;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(
+        complete ? Icons.check_circle : Icons.radio_button_unchecked,
+        color: complete ? colors.primary : colors.onSurfaceVariant,
+      ),
+      title: Text(title),
+      trailing: complete ? null : const Icon(Icons.chevron_right),
+      onTap: complete ? null : onTap,
     );
   }
 }

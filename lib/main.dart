@@ -3,11 +3,14 @@ import 'package:material_ui/material_ui.dart';
 import 'core/database/app_database.dart';
 import 'core/platform/device_integrations.dart';
 import 'features/kitties/kitty_pages.dart';
+import 'features/kitties/kitty_model.dart';
 import 'features/kitties/kitty_repository.dart';
 import 'features/dashboard/dashboard_page.dart';
 import 'features/dashboard/dashboard_repository.dart';
 import 'features/draws/auction_repository.dart';
+import 'features/draws/auction_pages.dart';
 import 'features/draws/draw_repository.dart';
+import 'features/draws/draw_pages.dart';
 import 'features/draws/payout_repository.dart';
 import 'features/ledger/payment_pages.dart';
 import 'features/ledger/payment_repository.dart';
@@ -83,6 +86,7 @@ class KittyHomeShell extends StatefulWidget {
 
 class _KittyHomeShellState extends State<KittyHomeShell> {
   int _selectedIndex = 0;
+  DueStatus? _ledgerInitialStatus;
   bool _locked = false;
   bool _lockChecked = false;
 
@@ -202,6 +206,9 @@ class _KittyHomeShellState extends State<KittyHomeShell> {
         selectedIndex: _selectedIndex,
         destinations: _destinations,
         onDestinationSelected: (index) {
+          if (index != 3) {
+            _ledgerInitialStatus = null;
+          }
           setState(() => _selectedIndex = index);
         },
       ),
@@ -214,7 +221,34 @@ class _KittyHomeShellState extends State<KittyHomeShell> {
       if (database == null) {
         return const DashboardPlaceholder();
       }
-      return DashboardPage(repository: DashboardRepository(database));
+      return DashboardPage(
+        repository: DashboardRepository(database),
+        onOpenKitties: () => setState(() => _selectedIndex = 1),
+        onOpenMembers: () => setState(() => _selectedIndex = 2),
+        onOpenLedger: () => setState(() {
+          _ledgerInitialStatus = DueStatus.overdue;
+          _selectedIndex = 3;
+        }),
+        onOpenDraw: (kittyId, cycleNumber) async {
+          final kitty = await KittyRepository(database).findById(kittyId);
+          if (!mounted || kitty == null) return;
+          await Navigator.of(context).push<void>(
+            MaterialPageRoute(
+              builder: (_) => kitty.mode == KittyMode.auction
+                  ? AuctionCyclesPage(
+                      kitty: kitty,
+                      repository: AuctionRepository(database),
+                      cycleNumber: cycleNumber,
+                    )
+                  : DrawCyclesPage(
+                      kitty: kitty,
+                      repository: DrawRepository(database),
+                      cycleNumber: cycleNumber,
+                    ),
+            ),
+          );
+        },
+      );
     }
     if (database == null) {
       return EmptyFeaturePage(title: _destinations[_selectedIndex].label);
@@ -236,6 +270,7 @@ class _KittyHomeShellState extends State<KittyHomeShell> {
         repository: PaymentRepository(database),
         kittyRepository: KittyRepository(database),
         enrollmentRepository: EnrollmentRepository(database),
+        initialStatus: _ledgerInitialStatus,
       ),
     };
   }

@@ -14,6 +14,7 @@ class LedgerPage extends StatefulWidget {
     this.kittyId,
     this.memberId,
     this.cycleNumber,
+    this.initialStatus,
     this.refreshPenalties = true,
     super.key,
   }) : assert(
@@ -27,6 +28,7 @@ class LedgerPage extends StatefulWidget {
   final String? kittyId;
   final String? memberId;
   final int? cycleNumber;
+  final DueStatus? initialStatus;
   final bool refreshPenalties;
 
   @override
@@ -51,6 +53,7 @@ class _LedgerPageState extends State<LedgerPage> {
   @override
   void initState() {
     super.initState();
+    _selectedStatus = widget.initialStatus;
     _kitties = _showsEnrollmentFilters
         ? widget.kittyRepository!.getAll()
         : null;

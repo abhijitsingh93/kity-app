@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'dart:typed_data';
+import 'package:drift/drift.dart';
 import 'package:excel/excel.dart';
 
 import '../../core/database/app_database.dart';
@@ -19,46 +19,67 @@ class AccountingExportService {
     if (kitty == null) throw ArgumentError('Kitty not found.');
     final buffer = StringBuffer()
       ..writeln('record,member,cycle,amountPaise,amountDisplay,paymentMode,date');
-    final rows = await (database.select(
-      database.kittyCycles,
-    )..where((row) => row.kittyId.equals(kittyId))).get();
-    for (final cycle in rows) {
-      final dues = await (database.select(
-        database.installmentDues,
-      )..where((row) => row.cycleId.equals(cycle.id))).get();
-      for (final due in dues) {
-        final holder = await (database.select(
-          database.slotHolders,
-        )..where((row) => row.id.equals(due.slotHolderId))).getSingle();
-        final member = await (database.select(
-          database.members,
-        )..where((row) => row.id.equals(holder.memberId))).getSingle();
-        final payments = await (database.select(
-          database.payments,
-        )..where((row) => row.dueId.equals(due.id))).get();
-        if (payments.isEmpty) {
+    final ledgerRows = await database
+        .customSelect(
+          '''
+          SELECT c.cycle_number AS cycle_number,
+                 c.payout_status AS payout_status,
+                 c.payout_paise AS payout_paise,
+                 d.id AS due_id,
+                 d.amount_paise AS due_amount,
+                 m.name AS member_name,
+                 p.amount_paise AS payment_amount,
+                 p.payment_mode AS payment_mode,
+                 p.paid_at AS paid_at
+          FROM kitty_cycles c
+          LEFT JOIN installment_dues d ON d.cycle_id = c.id
+          LEFT JOIN slot_holders h ON h.id = d.slot_holder_id
+          LEFT JOIN members m ON m.id = h.member_id
+          LEFT JOIN payments p ON p.due_id = d.id
+          WHERE c.kitty_id = ?
+          ORDER BY c.cycle_number ASC, m.name ASC, p.paid_at ASC
+          ''',
+          variables: [Variable.withString(kittyId)],
+        )
+        .get();
+    final emittedDueIds = <String>{};
+    final emittedPayoutCycles = <int>{};
+    for (final row in ledgerRows) {
+      final cycleNumber = row.read<int>('cycle_number');
+      final dueId = row.readNullable<String>('due_id');
+      if (dueId != null && !emittedDueIds.contains(dueId)) {
+        final paymentAmount = row.readNullable<int>('payment_amount');
+        if (paymentAmount == null) {
+          final memberName = row.read<String>('member_name');
+          final dueAmount = row.read<int>('due_amount');
           buffer.writeln(
-            'due,${_csv(member.name)},${cycle.cycleNumber},${due.amountPaise},'
-            '${_csv(Money.fromPaise(due.amountPaise).format())},,',
+            'due,${_csv(memberName)},$cycleNumber,$dueAmount,'
+            '${_csv(Money.fromPaise(dueAmount).format())},,',
           );
-        } else {
-          for (final payment in payments) {
-            final date = DateTime.fromMillisecondsSinceEpoch(
-              payment.paidAt,
-              isUtc: true,
-            ).toIso8601String();
-            buffer.writeln(
-              'payment,${_csv(member.name)},${cycle.cycleNumber},'
-              '${payment.amountPaise},${_csv(Money.fromPaise(payment.amountPaise).format())},'
-              '${payment.paymentMode},${_csv(date)}',
-            );
-          }
+          emittedDueIds.add(dueId);
         }
       }
-      if (cycle.payoutStatus == 'paid') {
+      final paymentAmount = row.readNullable<int>('payment_amount');
+      if (paymentAmount != null) {
+        final memberName = row.read<String>('member_name');
+        final paymentMode = row.read<String>('payment_mode');
+        final paidAt = row.read<int>('paid_at');
+        final date = DateTime.fromMillisecondsSinceEpoch(
+          paidAt,
+          isUtc: true,
+        ).toIso8601String();
         buffer.writeln(
-          'payout,,${cycle.cycleNumber},${cycle.payoutPaise ?? 0},'
-          '${_csv(Money.fromPaise(cycle.payoutPaise ?? 0).format())},,',
+          'payment,${_csv(memberName)},$cycleNumber,'
+          '$paymentAmount,${_csv(Money.fromPaise(paymentAmount).format())},'
+          '$paymentMode,${_csv(date)}',
+        );
+      }
+      if (row.read<String>('payout_status') == 'paid' &&
+          emittedPayoutCycles.add(cycleNumber)) {
+        final payoutPaise = row.readNullable<int>('payout_paise') ?? 0;
+        buffer.writeln(
+          'payout,,$cycleNumber,$payoutPaise,'
+          '${_csv(Money.fromPaise(payoutPaise).format())},,',
         );
       }
     }

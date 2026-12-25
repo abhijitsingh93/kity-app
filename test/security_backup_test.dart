@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kitty_manager/core/database/app_database.dart';
@@ -104,7 +105,21 @@ void main() {
       MemberRecord(
         id: 'member-backup',
         name: 'Backup Member',
+        phone: '9999999999',
+        upiId: 'backup@upi',
+        notes: 'Keeps the backup notes',
+        nominee: 'Backup Nominee',
+        reference: 'Referral 123',
         createdAt: DateTime.utc(2025, 12, 1),
+      ),
+    );
+    await database.into(database.memberReliability).insert(
+      MemberReliabilityCompanion.insert(
+        id: 'reliability-backup',
+        memberId: 'member-backup',
+        tag: 'trusted',
+        note: Value('Restored reliability note'),
+        createdAt: DateTime.utc(2025, 12, 1).millisecondsSinceEpoch,
       ),
     );
     final service = EncryptedBackupService(database);
@@ -121,6 +136,16 @@ void main() {
     final members = await database.select(database.members).get();
     expect(members.map((row) => row.id), contains('member-backup'));
     expect(members.map((row) => row.id), isNot(contains('member-current')));
+    final restoredMember = members.singleWhere(
+      (row) => row.id == 'member-backup',
+    );
+    expect(restoredMember.notes, 'Keeps the backup notes');
+    expect(restoredMember.nominee, 'Backup Nominee');
+    expect(restoredMember.reference, 'Referral 123');
+    final reliability = await database
+        .select(database.memberReliability)
+        .get();
+    expect(reliability.single.note, 'Restored reliability note');
   });
 
   test('accounting snapshot contains selected kitty financial records', () async {

@@ -33,6 +33,15 @@ class EncryptedBackupService {
     final payments = await database.select(database.payments).get();
     final payouts = await database.select(database.payouts).get();
     final allocations = await database.select(database.payoutAllocations).get();
+    final retailValuations = await database.select(
+      database.retailValuations,
+    ).get();
+    final dividendEntries = await database.select(
+      database.dividendEntries,
+    ).get();
+    final memberReliability = await database.select(
+      database.memberReliability,
+    ).get();
     final audit = await database.select(database.auditEntries).get();
     final payload = <String, Object?>{
       'kitties': kitties.map((row) => {
@@ -62,6 +71,9 @@ class EncryptedBackupService {
         'name': row.name,
         'phone': row.phone,
         'upiId': row.upiId,
+        'notes': row.notes,
+        'nominee': row.nominee,
+        'reference': row.reference,
         'createdAt': row.createdAt,
       }).toList(),
       'slots': slots.map((row) => {
@@ -124,6 +136,31 @@ class EncryptedBackupService {
         'payoutId': row.payoutId,
         'slotHolderId': row.slotHolderId,
         'amountPaise': row.amountPaise,
+      }).toList(),
+      'retailValuations': retailValuations.map((row) => {
+        'id': row.id,
+        'cycleId': row.cycleId,
+        'slotId': row.slotId,
+        'goldRatePaisePerGram': row.goldRatePaisePerGram,
+        'lockedWeightMilliGrams': row.lockedWeightMilliGrams,
+        'cashValuePaise': row.cashValuePaise,
+      }).toList(),
+      'dividendEntries': dividendEntries.map((row) => {
+        'id': row.id,
+        'cycleId': row.cycleId,
+        'recipientType': row.recipientType,
+        'recipientId': row.recipientId,
+        'amountPaise': row.amountPaise,
+        'disposition': row.disposition,
+        'dueId': row.dueId,
+      }).toList(),
+      'memberReliability': memberReliability.map((row) => {
+        'id': row.id,
+        'memberId': row.memberId,
+        'kittyId': row.kittyId,
+        'tag': row.tag,
+        'note': row.note,
+        'createdAt': row.createdAt,
       }).toList(),
       'auditEntries': audit.map((row) => {
         'id': row.id,
@@ -199,6 +236,9 @@ class EncryptedBackupService {
       await database.delete(database.payoutAllocations).go();
       await database.delete(database.payouts).go();
       await database.delete(database.payments).go();
+      await database.delete(database.dividendEntries).go();
+      await database.delete(database.retailValuations).go();
+      await database.delete(database.memberReliability).go();
       await database.delete(database.installmentDues).go();
       await database.delete(database.kittyCycles).go();
       await database.delete(database.slotHolders).go();
@@ -214,6 +254,9 @@ class EncryptedBackupService {
             name: row['name'] as String,
             phone: Value(row['phone'] as String?),
             upiId: Value(row['upiId'] as String?),
+            notes: Value(row['notes'] as String?),
+            nominee: Value(row['nominee'] as String?),
+            reference: Value(row['reference'] as String?),
             createdAt: row['createdAt'] as int,
           ),
         );
@@ -338,6 +381,52 @@ class EncryptedBackupService {
             payoutId: row['payoutId'] as String,
             slotHolderId: row['slotHolderId'] as String,
             amountPaise: row['amountPaise'] as int,
+          ),
+        );
+      }
+      for (final raw in
+          (payload['retailValuations'] as List? ?? const [])) {
+        final row = Map<String, Object?>.from(raw as Map);
+        await database.into(database.retailValuations).insert(
+          RetailValuationsCompanion.insert(
+            id: row['id'] as String,
+            cycleId: row['cycleId'] as String,
+            slotId: row['slotId'] as String,
+            goldRatePaisePerGram: Value(
+              row['goldRatePaisePerGram'] as int?,
+            ),
+            lockedWeightMilliGrams: Value(
+              row['lockedWeightMilliGrams'] as int?,
+            ),
+            cashValuePaise: Value(row['cashValuePaise'] as int?),
+          ),
+        );
+      }
+      for (final raw in (payload['dividendEntries'] as List? ?? const [])) {
+        final row = Map<String, Object?>.from(raw as Map);
+        await database.into(database.dividendEntries).insert(
+          DividendEntriesCompanion.insert(
+            id: row['id'] as String,
+            cycleId: row['cycleId'] as String,
+            recipientType: row['recipientType'] as String,
+            recipientId: row['recipientId'] as String,
+            amountPaise: row['amountPaise'] as int,
+            disposition: row['disposition'] as String,
+            dueId: Value(row['dueId'] as String?),
+          ),
+        );
+      }
+      for (final raw in
+          (payload['memberReliability'] as List? ?? const [])) {
+        final row = Map<String, Object?>.from(raw as Map);
+        await database.into(database.memberReliability).insert(
+          MemberReliabilityCompanion.insert(
+            id: row['id'] as String,
+            memberId: row['memberId'] as String,
+            kittyId: Value(row['kittyId'] as String?),
+            tag: row['tag'] as String,
+            note: Value(row['note'] as String?),
+            createdAt: row['createdAt'] as int,
           ),
         );
       }

@@ -13,6 +13,43 @@ import 'package:kitty_manager/main.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  testWidgets('dashboard shows setup guidance and opens kitty setup', (
+    tester,
+  ) async {
+    final database = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(database.close);
+
+    await tester.pumpWidget(KittyManagerApp(database: database));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Set up your kitty workspace'), findsOneWidget);
+    expect(find.text('Create a kitty'), findsOneWidget);
+    expect(find.text('Monthly collections'), findsOneWidget);
+
+    await tester.tap(find.text('Create a kitty'));
+    await tester.pumpAndSettle();
+    expect(find.text('No kitties yet'), findsOneWidget);
+  });
+
+  testWidgets('kitty detail recommends enrollment before cycle activity', (
+    tester,
+  ) async {
+    final database = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(database.close);
+    final kitty = _kitty();
+    await KittyRepository(database).save(kitty);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: KittyDetailPage(database: database, kitty: kitty),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('kitty-next-action')), findsOneWidget);
+    expect(find.text('Enroll members'), findsOneWidget);
+  });
+
   testWidgets('kitty detail is available without changing kitty tile routing', (
     tester,
   ) async {

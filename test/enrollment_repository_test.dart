@@ -12,6 +12,55 @@ import 'package:kitty_manager/features/members/member_reliability_repository.dar
 import 'package:kitty_manager/features/members/member_repository.dart';
 
 void main() {
+  test('returns the smallest positive unused slot number per kitty', () async {
+    final database = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(database.close);
+    await KittyRepository(database).save(_kitty(id: 'kitty-empty'));
+    await KittyRepository(database).save(_kitty(id: 'kitty-gapped'));
+    await MemberRepository(database).save(_member(id: 'member-a'));
+    final enrollments = EnrollmentRepository(database);
+
+    expect(await enrollments.getNextSlotNumber('kitty-empty'), 1);
+
+    await enrollments.createSlot(
+      kittyId: 'kitty-gapped',
+      slotNumber: 1,
+      holders: const [
+        SlotHolderInput(memberId: 'member-a', shareBasisPoints: 10000),
+      ],
+    );
+    await enrollments.createSlot(
+      kittyId: 'kitty-gapped',
+      slotNumber: 3,
+      holders: const [
+        SlotHolderInput(memberId: 'member-a', shareBasisPoints: 10000),
+      ],
+    );
+
+    expect(await enrollments.getNextSlotNumber('kitty-gapped'), 2);
+  });
+
+  test('generated slot numbers remain unique within a kitty', () async {
+    final database = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(database.close);
+    await KittyRepository(database).save(_kitty(id: 'kitty'));
+    await MemberRepository(database).save(_member(id: 'member-a'));
+    final enrollments = EnrollmentRepository(database);
+    const holders = [
+      SlotHolderInput(memberId: 'member-a', shareBasisPoints: 10000),
+    ];
+
+    await enrollments.createSlot(
+      kittyId: 'kitty',
+      slotNumber: 1,
+      holders: holders,
+    );
+    await expectLater(
+      enrollments.createSlot(kittyId: 'kitty', slotNumber: 1, holders: holders),
+      throwsA(anything),
+    );
+  });
+
   test(
     'shared slots split each scheduled installment exactly in paise',
     () async {

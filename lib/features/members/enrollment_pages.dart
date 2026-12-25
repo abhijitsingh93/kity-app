@@ -12,11 +12,13 @@ class EnrollmentFormPage extends StatefulWidget {
   const EnrollmentFormPage({
     required this.database,
     this.initialMemberId,
+    this.initialKittyId,
     super.key,
   });
 
   final AppDatabase database;
   final String? initialMemberId;
+  final String? initialKittyId;
 
   @override
   State<EnrollmentFormPage> createState() => _EnrollmentFormPageState();
@@ -26,10 +28,13 @@ class _EnrollmentFormPageState extends State<EnrollmentFormPage> {
   final _formKey = GlobalKey<FormState>();
   late final Future<List<KittyRecord>> _kitties;
   late final Future<List<MemberRecord>> _members;
-  final _slotNumber = TextEditingController(text: '1');
+  final _slotNumber = TextEditingController();
   late final List<_HolderDraft> _holders;
   String? _kittyId;
   bool _saving = false;
+  bool _slotNumberLoading = false;
+  bool _slotNumberInitialized = false;
+  int _slotNumberRequest = 0;
 
   @override
   void initState() {
@@ -46,6 +51,31 @@ class _EnrollmentFormPageState extends State<EnrollmentFormPage> {
       holder.dispose();
     }
     super.dispose();
+  }
+
+  Future<void> _refreshSlotNumber(String kittyId) async {
+    final request = ++_slotNumberRequest;
+    setState(() {
+      _slotNumberLoading = true;
+      _slotNumber.clear();
+    });
+
+    try {
+      final nextNumber = await EnrollmentRepository(widget.database)
+          .getNextSlotNumber(kittyId);
+      if (!mounted || request != _slotNumberRequest || _kittyId != kittyId) {
+        return;
+      }
+      setState(() {
+        _slotNumber.text = nextNumber.toString();
+        _slotNumberLoading = false;
+      });
+    } on Object {
+      if (!mounted || request != _slotNumberRequest || _kittyId != kittyId) {
+        return;
+      }
+      setState(() => _slotNumberLoading = false);
+    }
   }
 
   Future<void> _save(List<MemberRecord> members) async {
@@ -116,7 +146,22 @@ class _EnrollmentFormPageState extends State<EnrollmentFormPage> {
               child: Text('Create a kitty before enrolling.'),
             );
           }
-          _kittyId ??= kittySnapshot.data!.first.id;
+          _kittyId ??=
+              widget.initialKittyId != null &&
+                  kittySnapshot.data!.any(
+                    (kitty) => kitty.id == widget.initialKittyId,
+                  )
+              ? widget.initialKittyId
+              : kittySnapshot.data!.first.id;
+          if (!_slotNumberInitialized) {
+            _slotNumberInitialized = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              final kittyId = _kittyId;
+              if (mounted && kittyId != null) {
+                _refreshSlotNumber(kittyId);
+              }
+            });
+          }
           return FutureBuilder<List<MemberRecord>>(
             future: _members,
             builder: (context, memberSnapshot) {
@@ -154,22 +199,24 @@ class _EnrollmentFormPageState extends State<EnrollmentFormPage> {
                           .toList(),
                       onChanged: _saving
                           ? null
-                          : (value) => setState(() => _kittyId = value),
+                          : (value) {
+                              if (value == null) {
+                                return;
+                              }
+                              setState(() => _kittyId = value);
+                              _refreshSlotNumber(value);
+                            },
                     ),
                     const SizedBox(height: 16),
                     TextFormField(
+                      key: const ValueKey('enrollment-slot-number'),
                       controller: _slotNumber,
+                      enabled: false,
                       decoration: const InputDecoration(
                         labelText: 'Slot / ticket number',
                         border: OutlineInputBorder(),
                       ),
                       keyboardType: TextInputType.number,
-                      validator: (value) {
-                        final number = int.tryParse(value?.trim() ?? '');
-                        return number == null || number < 1
-                            ? 'Enter a positive slot number.'
-                            : null;
-                      },
                     ),
                     const SizedBox(height: 24),
                     Text(
@@ -199,7 +246,12 @@ class _EnrollmentFormPageState extends State<EnrollmentFormPage> {
                     ),
                     const SizedBox(height: 20),
                     FilledButton(
-                      onPressed: _saving ? null : () => _save(members),
+                      onPressed:
+                          _saving ||
+                              _slotNumberLoading ||
+                              int.tryParse(_slotNumber.text.trim()) == null
+                          ? null
+                          : () => _save(members),
                       child: const Text('Create slot'),
                     ),
                   ],

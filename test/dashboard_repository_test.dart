@@ -48,6 +48,11 @@ void main() {
     expect(snapshot.monthlyTargetPaise, 10000);
     expect(snapshot.monthlyCollectedPaise, 0);
     expect(snapshot.upcomingDraws, isNotEmpty);
+    expect(snapshot.hasKitties, isTrue);
+    expect(snapshot.hasMembers, isTrue);
+    expect(snapshot.hasSlots, isTrue);
+    expect(snapshot.hasPayments, isFalse);
+    expect(snapshot.upcomingDraws.single.kittyId, 'kitty');
 
     final cycle = (await database.select(database.kittyCycles).get()).first;
     final due = (await database.select(database.installmentDues).get()).first;
@@ -61,6 +66,7 @@ void main() {
     final refreshed = await DashboardRepository(database)
         .load(now: DateTime.utc(2026, 1, 15));
     expect(refreshed.monthlyCollectedPaise, 4000);
+    expect(refreshed.hasPayments, isTrue);
     expect(cycle.cycleNumber, 1);
   });
 

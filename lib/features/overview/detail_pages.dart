@@ -15,6 +15,7 @@ import '../kitties/retail_valuation_repository.dart';
 import '../ledger/payment_repository.dart';
 import '../ledger/payment_pages.dart';
 import '../members/enrollment_repository.dart';
+import '../members/enrollment_pages.dart';
 import '../members/member_history_page.dart';
 import '../members/member_model.dart';
 import '../members/member_reliability_repository.dart';
@@ -115,6 +116,123 @@ class _KittyDetailPageState extends State<KittyDetailPage> {
     );
   }
 
+  Future<void> _openEnrollment() async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => EnrollmentFormPage(
+          database: widget.database,
+          initialKittyId: widget.kitty.id,
+        ),
+      ),
+    );
+    if (saved == true && mounted) {
+      _reload();
+    }
+  }
+
+  Future<_NextAction?> _loadNextAction() async {
+    final kitty = widget.kitty;
+    if (_redeemed ||
+        kitty.status == 'completed' ||
+        kitty.status == 'redeemed') {
+      return null;
+    }
+
+    final holders = await EnrollmentRepository(widget.database)
+        .getSlotHoldersForKitty(kitty.id);
+    if (holders.isEmpty) {
+      return const _NextAction(
+        label: 'Enroll members',
+        subtitle: 'Add at least one slot before running kitty activity.',
+        kind: _NextActionKind.enroll,
+      );
+    }
+
+    final dues = await PaymentRepository(widget.database)
+        .getDues(kittyId: kitty.id, refreshPenalties: false);
+    final overdue = dues.where(
+      (due) =>
+          due.status == DueStatus.overdue ||
+          due.status == DueStatus.partial ||
+          due.outstandingPaise > 0,
+    );
+    if (overdue.isNotEmpty) {
+      final due = overdue.first;
+      return _NextAction(
+        label: 'Record a payment',
+        subtitle:
+            '${due.memberName} has an outstanding installment for cycle ${due.cycleNumber}.',
+        kind: _NextActionKind.payment,
+        cycleNumber: due.cycleNumber,
+      );
+    }
+
+    final cycles = await KittyRepository(widget.database).getCycles(kitty.id);
+    if (kitty.mode == KittyMode.luckyDraw) {
+      for (final cycle in cycles) {
+        if (cycle.winnerMemberId == null) {
+          return _NextAction(
+            label: 'Run Lucky Draw',
+            subtitle: 'Cycle ${cycle.cycleNumber} is ready for draw activity.',
+            kind: _NextActionKind.draw,
+            cycleNumber: cycle.cycleNumber,
+          );
+        }
+        if (cycle.payoutStatus == 'pending') {
+          return _NextAction(
+            label: 'Record payout',
+            subtitle: 'Cycle ${cycle.cycleNumber} has a winner to be paid.',
+            kind: _NextActionKind.payout,
+            cycleNumber: cycle.cycleNumber,
+          );
+        }
+      }
+    } else if (kitty.mode == KittyMode.auction) {
+      for (final cycle in cycles) {
+        if (cycle.bidDiscountPaise == null) {
+          return _NextAction(
+            label: 'Run auction',
+            subtitle: 'Cycle ${cycle.cycleNumber} is ready for bidding.',
+            kind: _NextActionKind.auction,
+            cycleNumber: cycle.cycleNumber,
+          );
+        }
+        if (cycle.payoutStatus == 'pending') {
+          return _NextAction(
+            label: 'Record payout',
+            subtitle: 'Cycle ${cycle.cycleNumber} is settled and needs payout.',
+            kind: _NextActionKind.payout,
+            cycleNumber: cycle.cycleNumber,
+          );
+        }
+      }
+    } else if (kitty.status != 'redeemed') {
+      return const _NextAction(
+        label: 'Mark scheme redeemed',
+        subtitle: 'Record the existing redemption after cycle completion.',
+        kind: _NextActionKind.redeem,
+      );
+    }
+    return null;
+  }
+
+  Future<void> _runNextAction(_NextAction action) async {
+    switch (action.kind) {
+      case _NextActionKind.enroll:
+        await _openEnrollment();
+      case _NextActionKind.payment:
+        await _openLedger(cycleNumber: action.cycleNumber);
+      case _NextActionKind.draw:
+        await _openDrawCycle(action.cycleNumber!);
+      case _NextActionKind.auction:
+        await _openAuctionCycle(action.cycleNumber!);
+      case _NextActionKind.payout:
+        await _openPayoutCycle(action.cycleNumber!);
+      case _NextActionKind.redeem:
+        await _markRedeemed();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final kitty = widget.kitty;
@@ -141,6 +259,25 @@ class _KittyDetailPageState extends State<KittyDetailPage> {
             ].join(' · '),
             detail:
                 '${Money.fromPaise(kitty.installmentPaise).format()} per slot',
+          ),
+          FutureBuilder<_NextAction?>(
+            future: _loadNextAction(),
+            builder: (context, snapshot) {
+              if (!snapshot.hasData || snapshot.data == null) {
+                return const SizedBox.shrink();
+              }
+              final action = snapshot.data!;
+              return Card(
+                child: ListTile(
+                  key: const ValueKey('kitty-next-action'),
+                  leading: const Icon(Icons.auto_awesome_outlined),
+                  title: Text(action.label),
+                  subtitle: Text(action.subtitle),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => _runNextAction(action),
+                ),
+              );
+            },
           ),
           _OverviewSection<KittySlotHolderDetails>(
             title: 'Members and slots',
@@ -309,6 +446,22 @@ class _KittyDetailPageState extends State<KittyDetailPage> {
       ),
     );
   }
+}
+
+enum _NextActionKind { enroll, payment, draw, auction, payout, redeem }
+
+class _NextAction {
+  const _NextAction({
+    required this.label,
+    required this.subtitle,
+    required this.kind,
+    this.cycleNumber,
+  });
+
+  final String label;
+  final String subtitle;
+  final _NextActionKind kind;
+  final int? cycleNumber;
 }
 
 class MemberDetailPage extends StatefulWidget {
