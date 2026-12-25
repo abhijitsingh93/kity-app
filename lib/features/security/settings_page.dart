@@ -271,6 +271,11 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
           const Divider(),
           const SizedBox(height: 12),
           const Text(
+            'Data',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 8),
+          const Text(
             'Encrypted backup',
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
           ),
@@ -288,6 +293,11 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
             onPressed: _restoreBackup,
             child: const Text('Restore encrypted backup'),
           ),
+          const SizedBox(height: 12),
+          const Text(
+            'Accounting reports',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+          ),
           OutlinedButton(
             onPressed: _exportAccounting,
             child: const Text('Export selected kitty accounting CSV'),
@@ -297,6 +307,11 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
             child: const Text('Export selected kitty accounting workbook'),
           ),
           const SizedBox(height: 20),
+          const Text(
+            'Reports',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 8),
           const Text(
             'Profile exports',
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
@@ -333,6 +348,10 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
             child: const Text('Export all kitty profiles as Excel'),
           ),
           const SizedBox(height: 20),
+          const Text(
+            'Tools and activity',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+          ),
           OutlinedButton(
             onPressed: () => Navigator.of(context).push<void>(
               MaterialPageRoute(builder: (_) => const ReminderPreviewPage()),

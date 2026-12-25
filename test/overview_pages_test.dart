@@ -13,13 +13,44 @@ import 'package:kitty_manager/main.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  testWidgets('primary list cards expose accessible workflow actions', (
+    tester,
+  ) async {
+    final database = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(database.close);
+    final kitty = _kitty();
+    await KittyRepository(database).save(kitty);
+    await MemberRepository(database).save(_member());
+
+    await tester.pumpWidget(KittyManagerApp(database: database));
+    await tester.tap(find.text('Kitties'));
+    await tester.pumpAndSettle();
+    expect(find.text('Lucky group'), findsOneWidget);
+
+    await tester.tap(find.text('Lucky group'));
+    await tester.pumpAndSettle();
+    expect(find.text('Lucky group draws'), findsOneWidget);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Members'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Asha'));
+    await tester.pumpAndSettle();
+    expect(find.text('Kitties and slots'), findsOneWidget);
+  });
+
   testWidgets('dashboard remains layout-safe at phone and wide windows', (
     tester,
   ) async {
     final database = AppDatabase.forTesting(NativeDatabase.memory());
     addTearDown(database.close);
 
-    for (final size in const [Size(400, 800), Size(1280, 720)]) {
+    for (final size in const [
+      Size(320, 800),
+      Size(400, 800),
+      Size(1280, 720),
+    ]) {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
@@ -29,6 +60,13 @@ void main() {
       expect(find.text('Your kitty overview'), findsOneWidget);
       expect(tester.takeException(), isNull);
     }
+
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(KittyManagerApp(database: database));
+    await tester.pumpAndSettle();
+    expect(find.text('Your kitty overview'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('dashboard shows setup guidance and opens kitty setup', (
@@ -65,7 +103,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('kitty-next-action')), findsOneWidget);
-    expect(find.text('Enroll members'), findsOneWidget);
+    expect(find.text('Enroll members'), findsWidgets);
+    expect(find.byType(FilledButton), findsOneWidget);
   });
 
   testWidgets('kitty detail is available without changing kitty tile routing', (

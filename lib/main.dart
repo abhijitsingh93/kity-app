@@ -179,39 +179,92 @@ class _KittyHomeShellState extends State<KittyHomeShell> {
         body: Center(child: Text('Kitty Manager is locked')),
       );
     }
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          'Kitty Manager',
-          style: TextStyle(fontWeight: FontWeight.w800),
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'App settings',
-            onPressed: () {
-              final database = widget.database;
-              if (database == null) return;
-              Navigator.of(context).push<void>(
-                MaterialPageRoute(
-                  builder: (_) => SecuritySettingsPage(database: database),
-                ),
-              );
-            },
-            icon: const Icon(Icons.settings_outlined),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final appBar = AppBar(
+          title: const Text(
+            'Kitty Manager',
+            style: TextStyle(fontWeight: FontWeight.w800),
           ),
-        ],
-      ),
-      body: SafeArea(child: _selectedPage()),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _selectedIndex,
-        destinations: _destinations,
-        onDestinationSelected: (index) {
+          actions: [
+            IconButton(
+              tooltip: 'App settings',
+              onPressed: () {
+                final database = widget.database;
+                if (database == null) return;
+                Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => SecuritySettingsPage(database: database),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.settings_outlined),
+            ),
+          ],
+        );
+        void onDestinationSelected(int index) {
           if (index != 3) {
             _ledgerInitialStatus = null;
           }
           setState(() => _selectedIndex = index);
-        },
-      ),
+        }
+
+        if (constraints.maxWidth >= 840) {
+          return Scaffold(
+            appBar: appBar,
+            body: Row(
+              children: [
+                NavigationRail(
+                  selectedIndex: _selectedIndex,
+                  labelType: NavigationRailLabelType.all,
+                  onDestinationSelected: onDestinationSelected,
+                  destinations: const [
+                    NavigationRailDestination(
+                      icon: Icon(Icons.space_dashboard_outlined),
+                      selectedIcon: Icon(Icons.space_dashboard),
+                      label: Text('Dashboard'),
+                    ),
+                    NavigationRailDestination(
+                      icon: Icon(Icons.groups_outlined),
+                      selectedIcon: Icon(Icons.groups),
+                      label: Text('Kitties'),
+                    ),
+                    NavigationRailDestination(
+                      icon: Icon(Icons.people_outline),
+                      selectedIcon: Icon(Icons.people),
+                      label: Text('Members'),
+                    ),
+                    NavigationRailDestination(
+                      icon: Icon(Icons.receipt_long_outlined),
+                      selectedIcon: Icon(Icons.receipt_long),
+                      label: Text('Ledger'),
+                    ),
+                  ],
+                ),
+                const VerticalDivider(width: 1),
+                Expanded(
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1100),
+                      child: SafeArea(child: _selectedPage()),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+
+        return Scaffold(
+          appBar: appBar,
+          body: SafeArea(child: _selectedPage()),
+          bottomNavigationBar: NavigationBar(
+            selectedIndex: _selectedIndex,
+            destinations: _destinations,
+            onDestinationSelected: onDestinationSelected,
+          ),
+        );
+      },
     );
   }
 

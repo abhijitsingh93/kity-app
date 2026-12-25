@@ -50,13 +50,23 @@ void main() {
       '2500',
     );
     await tester.enterText(find.byKey(const ValueKey('cycle-count')), '10');
-    await tester.enterText(find.byKey(const ValueKey('grace-days')), '2');
     await tester.drag(find.byType(ListView).last, const Offset(0, -600));
     await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('grace-days')), '2');
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('late-fee-kind')),
+      300,
+      scrollable: find.byType(Scrollable).last,
+    );
     await tester.tap(find.byKey(const ValueKey('late-fee-kind')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Fixed amount').last);
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('late-fee-value')),
+      300,
+      scrollable: find.byType(Scrollable).last,
+    );
     await tester.enterText(
       find.byKey(const ValueKey('late-fee-value')),
       '15.5',

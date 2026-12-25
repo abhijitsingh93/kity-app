@@ -41,6 +41,9 @@ class KittyListPage extends StatefulWidget {
 
 class _KittyListPageState extends State<KittyListPage> {
   late Future<List<KittyRecord>> _kitties;
+  String _search = '';
+  String _statusFilter = 'all';
+  bool _sortByName = true;
 
   @override
   void initState() {
@@ -99,111 +102,222 @@ class _KittyListPageState extends State<KittyListPage> {
             return Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
-                child: Text('Could not load kitties: ${snapshot.error}'),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.error_outline, size: 48),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Could not load kitties: ${snapshot.error}',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      onPressed: _reload,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Retry'),
+                    ),
+                  ],
+                ),
               ),
             );
           }
           if (!snapshot.hasData) {
             return const Center(child: CircularProgressIndicator());
           }
+
           final kitties = snapshot.data!;
           if (kitties.isEmpty) {
-            return const Center(
+            return Center(
               child: Padding(
-                padding: EdgeInsets.all(32),
+                padding: const EdgeInsets.all(32),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.groups_outlined, size: 48),
-                    SizedBox(height: 12),
-                    Text(
+                    const Icon(Icons.groups_outlined, size: 48),
+                    const SizedBox(height: 12),
+                    const Text(
                       'No kitties yet',
                       style: TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    SizedBox(height: 6),
-                    Text('Create a kitty to start organizing your group.'),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Create a kitty to start organizing your group.',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      onPressed: _openForm,
+                      icon: const Icon(Icons.add),
+                      label: const Text('Create kitty'),
+                    ),
                   ],
                 ),
               ),
             );
           }
-          return ListView.separated(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-            itemCount: kitties.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 8),
-            itemBuilder: (context, index) {
-              final kitty = kitties[index];
-              return Card(
-                child: ListTile(
-                  leading: const CircleAvatar(
-                    child: Icon(Icons.groups_outlined),
+
+          final filtered =
+              kitties.where((kitty) {
+                final matchesSearch =
+                    _search.isEmpty ||
+                    kitty.name.toLowerCase().contains(_search.toLowerCase());
+                final matchesStatus = switch (_statusFilter) {
+                  'active' => kitty.status == 'active',
+                  'completed' =>
+                    kitty.status == 'completed' || kitty.status == 'redeemed',
+                  _ => true,
+                };
+                return matchesSearch && matchesStatus;
+              }).toList()..sort(
+                (left, right) => _sortByName
+                    ? left.name.toLowerCase().compareTo(
+                        right.name.toLowerCase(),
+                      )
+                    : right.createdAt.compareTo(left.createdAt),
+              );
+
+          return Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                child: TextField(
+                  key: const ValueKey('kitty-search'),
+                  decoration: const InputDecoration(
+                    labelText: 'Search kitties',
+                    prefixIcon: Icon(Icons.search),
+                    border: OutlineInputBorder(),
                   ),
-                  title: Text(
-                    kitty.name,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  onChanged: (value) => setState(() => _search = value.trim()),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        initialValue: _statusFilter,
+                        decoration: const InputDecoration(
+                          labelText: 'Status',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: const [
+                          DropdownMenuItem(value: 'all', child: Text('All')),
+                          DropdownMenuItem(
+                            value: 'active',
+                            child: Text('Active'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'completed',
+                            child: Text('Completed'),
+                          ),
+                        ],
+                        onChanged: (value) {
+                          if (value != null) {
+                            setState(() => _statusFilter = value);
+                          }
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton(
+                      tooltip: _sortByName ? 'Sort by newest' : 'Sort by name',
+                      onPressed: () =>
+                          setState(() => _sortByName = !_sortByName),
+                      icon: const Icon(Icons.sort),
+                    ),
+                  ],
+                ),
+              ),
+              if (filtered.isEmpty)
+                const Expanded(
+                  child: Center(
+                    child: Text('No kitties match this search or filter.'),
                   ),
-                  subtitle: Text(
-                    '${_modeLabel(kitty.mode)} · ${kitty.cycleCount} cycles · '
-                    '${Money.fromPaise(kitty.installmentPaise).format()} per slot'
-                    '${kitty.status == 'redeemed' ? ' · Redeemed' : ''}',
-                  ),
-                  onTap: kitty.mode == KittyMode.luckyDraw
-                      ? () => _openDraws(kitty)
-                      : kitty.mode == KittyMode.auction
-                      ? () => _openAuctions(kitty)
-                      : null,
-                  trailing: PopupMenuButton<String>(
-                    onSelected: (action) {
-                      if (action == 'edit') {
-                        _openForm(kitty);
-                      } else if (action == 'redeem') {
-                        _markRedeemed(kitty);
-                      } else if (action == 'payouts') {
-                        _openPayouts(kitty);
-                      } else if (action == 'details') {
-                        _openDetails(kitty);
-                      } else if (action == 'delete') {
-                        _deleteKitty(kitty);
-                      } else if (action == 'export') {
-                        _exportProfile(kitty);
-                      }
+                )
+              else
+                Expanded(
+                  child: ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+                    itemCount: filtered.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (context, index) {
+                      final kitty = filtered[index];
+                      return Card(
+                        child: ListTile(
+                          leading: const CircleAvatar(
+                            child: Icon(Icons.groups_outlined),
+                          ),
+                          title: Text(
+                            kitty.name,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: Text(
+                            '${_modeLabel(kitty.mode)} · ${kitty.cycleCount} cycles · '
+                            '${Money.fromPaise(kitty.installmentPaise).format()} per slot'
+                            '${kitty.status == 'redeemed' ? ' · Redeemed' : ''}',
+                          ),
+                          onTap: kitty.mode == KittyMode.luckyDraw
+                              ? () => _openDraws(kitty)
+                              : kitty.mode == KittyMode.auction
+                              ? () => _openAuctions(kitty)
+                              : () => _openDetails(kitty),
+                          trailing: PopupMenuButton<String>(
+                            onSelected: (action) {
+                              if (action == 'edit') {
+                                _openForm(kitty);
+                              } else if (action == 'redeem') {
+                                _markRedeemed(kitty);
+                              } else if (action == 'payouts') {
+                                _openPayouts(kitty);
+                              } else if (action == 'details') {
+                                _openDetails(kitty);
+                              } else if (action == 'delete') {
+                                _deleteKitty(kitty);
+                              } else if (action == 'export') {
+                                _exportProfile(kitty);
+                              }
+                            },
+                            itemBuilder: (context) => [
+                              const PopupMenuItem(
+                                value: 'details',
+                                child: Text('View details'),
+                              ),
+                              const PopupMenuItem(
+                                value: 'edit',
+                                child: Text('Edit kitty'),
+                              ),
+                              if (kitty.mode == KittyMode.retailGold &&
+                                  kitty.status != 'redeemed')
+                                const PopupMenuItem(
+                                  value: 'redeem',
+                                  child: Text('Mark redeemed'),
+                                ),
+                              if (kitty.mode != KittyMode.retailGold)
+                                const PopupMenuItem(
+                                  value: 'payouts',
+                                  child: Text('View payouts'),
+                                ),
+                              const PopupMenuItem(
+                                value: 'delete',
+                                child: Text('Delete kitty'),
+                              ),
+                              const PopupMenuItem(
+                                value: 'export',
+                                child: Text('Export profile'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
                     },
-                    itemBuilder: (context) => [
-                      const PopupMenuItem(
-                        value: 'details',
-                        child: Text('View details'),
-                      ),
-                      const PopupMenuItem(
-                        value: 'edit',
-                        child: Text('Edit kitty'),
-                      ),
-                      if (kitty.mode == KittyMode.retailGold &&
-                          kitty.status != 'redeemed')
-                        const PopupMenuItem(
-                          value: 'redeem',
-                          child: Text('Mark redeemed'),
-                        ),
-                      if (kitty.mode != KittyMode.retailGold)
-                        const PopupMenuItem(
-                          value: 'payouts',
-                          child: Text('View payouts'),
-                        ),
-                      const PopupMenuItem(
-                        value: 'delete',
-                        child: Text('Delete kitty'),
-                      ),
-                      const PopupMenuItem(
-                        value: 'export',
-                        child: Text('Export profile'),
-                      ),
-                    ],
                   ),
                 ),
-              );
-            },
+            ],
           );
         },
       ),
@@ -506,347 +620,375 @@ class _KittyFormPageState extends State<KittyFormPage> {
           ),
         ],
       ),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
-          children: [
-            TextFormField(
-              key: const ValueKey('kitty-name'),
-              controller: _nameController,
-              decoration: const InputDecoration(
-                labelText: 'Kitty name',
-                border: OutlineInputBorder(),
-              ),
-              textCapitalization: TextCapitalization.words,
-              validator: (value) => value == null || value.trim().isEmpty
-                  ? 'Enter a kitty name.'
-                  : null,
-            ),
-            const SizedBox(height: 16),
-            DropdownButtonFormField<KittyMode>(
-              initialValue: _mode,
-              decoration: const InputDecoration(
-                labelText: 'Kitty type',
-                border: OutlineInputBorder(),
-              ),
-              items: KittyMode.values
-                  .map(
-                    (mode) => DropdownMenuItem(
-                      value: mode,
-                      child: Text(_modeLabel(mode)),
-                    ),
-                  )
-                  .toList(),
-              onChanged: _saving
-                  ? null
-                  : (mode) {
-                      if (mode != null) {
-                        setState(() => _mode = mode);
-                      }
-                    },
-            ),
-            const SizedBox(height: 16),
-            TextFormField(
-              key: const ValueKey('installment-amount'),
-              controller: _amountController,
-              decoration: const InputDecoration(
-                labelText: 'Installment amount (₹)',
-                border: OutlineInputBorder(),
-              ),
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              validator: (value) =>
-                  _parseDecimal(value ?? '') == null ||
-                      _parseDecimal(value ?? '')! <= 0
-                  ? 'Enter an amount greater than ₹0.00.'
-                  : null,
-            ),
-            const SizedBox(height: 16),
-            TextFormField(
-              key: const ValueKey('cycle-count'),
-              controller: _cycleCountController,
-              decoration: const InputDecoration(
-                labelText: 'Number of cycles',
-                border: OutlineInputBorder(),
-              ),
-              keyboardType: TextInputType.number,
-              validator: (value) {
-                final count = int.tryParse(value?.trim() ?? '');
-                return count == null || count < 1
-                    ? 'Enter at least one cycle.'
-                    : null;
-              },
-            ),
-            const SizedBox(height: 16),
-            DropdownButtonFormField<CycleFrequency>(
-              initialValue: _frequency,
-              decoration: const InputDecoration(
-                labelText: 'Frequency',
-                border: OutlineInputBorder(),
-              ),
-              items: CycleFrequency.values
-                  .map(
-                    (frequency) => DropdownMenuItem(
-                      value: frequency,
-                      child: Text(_frequencyLabel(frequency)),
-                    ),
-                  )
-                  .toList(),
-              onChanged: _saving
-                  ? null
-                  : (frequency) {
-                      if (frequency != null) {
-                        setState(() => _frequency = frequency);
-                      }
-                    },
-            ),
-            const SizedBox(height: 16),
-            OutlinedButton.icon(
-              onPressed: _saving ? null : _chooseFirstDueDate,
-              icon: const Icon(Icons.calendar_today_outlined),
-              label: Text(
-                'First due: ${MaterialLocalizations.of(context).formatMediumDate(_firstDueDate)}',
-              ),
-            ),
-            const SizedBox(height: 16),
-            TextFormField(
-              controller: _commissionController,
-              decoration: const InputDecoration(
-                labelText: 'Organizer commission (%) · optional',
-                border: OutlineInputBorder(),
-              ),
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              validator: (value) {
-                if (value == null || value.trim().isEmpty) {
-                  return null;
-                }
-                final basisPoints = _parseDecimal(value);
-                return basisPoints == null ||
-                        basisPoints < 0 ||
-                        basisPoints > 10000
-                    ? 'Enter a percentage from 0 to 100.'
-                    : null;
-              },
-            ),
-            const SizedBox(height: 16),
-            TextFormField(
-              key: const ValueKey('grace-days'),
-              controller: _graceDaysController,
-              decoration: const InputDecoration(
-                labelText: 'Grace period (days)',
-                border: OutlineInputBorder(),
-              ),
-              keyboardType: TextInputType.number,
-              validator: (value) {
-                final days = int.tryParse(value?.trim() ?? '');
-                return days == null || days < 0
-                    ? 'Enter zero or more days.'
-                    : null;
-              },
-            ),
-            const SizedBox(height: 16),
-            DropdownButtonFormField<String>(
-              key: const ValueKey('late-fee-kind'),
-              initialValue: _lateFeeKind,
-              decoration: const InputDecoration(
-                labelText: 'Late fee rule',
-                border: OutlineInputBorder(),
-              ),
-              items: const [
-                DropdownMenuItem(value: '', child: Text('No late fee')),
-                DropdownMenuItem(value: 'fixed', child: Text('Fixed amount')),
-                DropdownMenuItem(
-                  value: 'percentage',
-                  child: Text('Percentage of installment'),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 800),
+          child: Form(
+            key: _formKey,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+              children: [
+                Text(
+                  'Basics',
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w800),
                 ),
-              ],
-              onChanged: _saving
-                  ? null
-                  : (kind) {
-                      if (kind != null) {
-                        setState(() {
-                          _lateFeeKind = kind;
-                          _lateFeeController.clear();
-                        });
-                      }
-                    },
-            ),
-            if (_lateFeeKind.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              TextFormField(
-                key: const ValueKey('late-fee-value'),
-                controller: _lateFeeController,
-                decoration: InputDecoration(
-                  labelText: _lateFeeKind == 'fixed'
-                      ? 'Late fee amount (₹)'
-                      : 'Late fee percentage (%)',
-                  border: const OutlineInputBorder(),
-                ),
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                validator: (value) {
-                  if (_lateFeeKind.isEmpty) return null;
-                  if (value == null || value.trim().isEmpty) {
-                    return 'Enter the late fee value.';
-                  }
-                  final amount = _parseDecimal(value);
-                  if (amount == null || amount < 0) {
-                    return 'Enter a valid non-negative value.';
-                  }
-                  if (_lateFeeKind == 'percentage' && amount > 10000) {
-                    return 'Percentage cannot exceed 100.';
-                  }
-                  return null;
-                },
-              ),
-            ],
-            if (_mode == KittyMode.auction) ...[
-              const SizedBox(height: 24),
-              Text(
-                'Auction settings',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<DividendBasis>(
-                initialValue: _dividendBasis,
-                decoration: const InputDecoration(
-                  labelText: 'Dividend basis',
-                  border: OutlineInputBorder(),
-                ),
-                items: DividendBasis.values
-                    .map(
-                      (basis) => DropdownMenuItem(
-                        value: basis,
-                        child: Text(
-                          basis == DividendBasis.members
-                              ? 'Per person'
-                              : 'Per slot',
-                        ),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (basis) {
-                  if (basis != null) {
-                    setState(() => _dividendBasis = basis);
-                  }
-                },
-              ),
-              const SizedBox(height: 16),
-              DropdownButtonFormField<DividendDisposition>(
-                initialValue: _dividendDisposition,
-                decoration: const InputDecoration(
-                  labelText: 'Dividend disposition',
-                  border: OutlineInputBorder(),
-                ),
-                items: DividendDisposition.values
-                    .map(
-                      (disposition) => DropdownMenuItem(
-                        value: disposition,
-                        child: Text(
-                          disposition == DividendDisposition.nextInstallment
-                              ? 'Credit next installment'
-                              : 'Distribute separately',
-                        ),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (disposition) {
-                  if (disposition != null) {
-                    setState(() => _dividendDisposition = disposition);
-                  }
-                },
-              ),
-            ],
-            if (_mode == KittyMode.retailGold) ...[
-              const SizedBox(height: 24),
-              Text(
-                'Retail / Gold settings',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<RetailBonusKind>(
-                initialValue: _retailBonusKind,
-                decoration: const InputDecoration(
-                  labelText: 'Organizer bonus',
-                  border: OutlineInputBorder(),
-                ),
-                items: RetailBonusKind.values
-                    .map(
-                      (kind) => DropdownMenuItem(
-                        value: kind,
-                        child: Text(_retailBonusLabel(kind)),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (kind) {
-                  if (kind != null) {
-                    setState(() => _retailBonusKind = kind);
-                  }
-                },
-              ),
-              const SizedBox(height: 16),
-              if (_retailBonusKind != RetailBonusKind.freeInstallment)
+                const SizedBox(height: 12),
                 TextFormField(
-                  controller: _bonusController,
-                  decoration: InputDecoration(
-                    labelText: _retailBonusKind == RetailBonusKind.bonusPercent
-                        ? 'Bonus percentage (%)'
-                        : 'Bonus amount (₹)',
-                    border: const OutlineInputBorder(),
+                  key: const ValueKey('kitty-name'),
+                  controller: _nameController,
+                  decoration: const InputDecoration(
+                    labelText: 'Kitty name',
+                    border: OutlineInputBorder(),
+                  ),
+                  textCapitalization: TextCapitalization.words,
+                  validator: (value) => value == null || value.trim().isEmpty
+                      ? 'Enter a kitty name.'
+                      : null,
+                ),
+                const SizedBox(height: 16),
+                DropdownButtonFormField<KittyMode>(
+                  initialValue: _mode,
+                  decoration: const InputDecoration(
+                    labelText: 'Kitty type',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: KittyMode.values
+                      .map(
+                        (mode) => DropdownMenuItem(
+                          value: mode,
+                          child: Text(_modeLabel(mode)),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: _saving
+                      ? null
+                      : (mode) {
+                          if (mode != null) {
+                            setState(() => _mode = mode);
+                          }
+                        },
+                ),
+                const SizedBox(height: 16),
+                TextFormField(
+                  key: const ValueKey('installment-amount'),
+                  controller: _amountController,
+                  decoration: const InputDecoration(
+                    labelText: 'Installment amount (₹)',
+                    border: OutlineInputBorder(),
+                  ),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  validator: (value) =>
+                      _parseDecimal(value ?? '') == null ||
+                          _parseDecimal(value ?? '')! <= 0
+                      ? 'Enter an amount greater than ₹0.00.'
+                      : null,
+                ),
+                const SizedBox(height: 16),
+                TextFormField(
+                  key: const ValueKey('cycle-count'),
+                  controller: _cycleCountController,
+                  decoration: const InputDecoration(
+                    labelText: 'Number of cycles',
+                    border: OutlineInputBorder(),
+                  ),
+                  keyboardType: TextInputType.number,
+                  validator: (value) {
+                    final count = int.tryParse(value?.trim() ?? '');
+                    return count == null || count < 1
+                        ? 'Enter at least one cycle.'
+                        : null;
+                  },
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Schedule',
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<CycleFrequency>(
+                  initialValue: _frequency,
+                  decoration: const InputDecoration(
+                    labelText: 'Frequency',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: CycleFrequency.values
+                      .map(
+                        (frequency) => DropdownMenuItem(
+                          value: frequency,
+                          child: Text(_frequencyLabel(frequency)),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: _saving
+                      ? null
+                      : (frequency) {
+                          if (frequency != null) {
+                            setState(() => _frequency = frequency);
+                          }
+                        },
+                ),
+                const SizedBox(height: 16),
+                OutlinedButton.icon(
+                  onPressed: _saving ? null : _chooseFirstDueDate,
+                  icon: const Icon(Icons.calendar_today_outlined),
+                  label: Text(
+                    'First due: ${MaterialLocalizations.of(context).formatMediumDate(_firstDueDate)}',
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Fees',
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _commissionController,
+                  decoration: const InputDecoration(
+                    labelText: 'Organizer commission (%) · optional',
+                    border: OutlineInputBorder(),
                   ),
                   keyboardType: const TextInputType.numberWithOptions(
                     decimal: true,
                   ),
                   validator: (value) {
-                    if (_mode != KittyMode.retailGold ||
-                        _retailBonusKind == RetailBonusKind.freeInstallment) {
+                    if (value == null || value.trim().isEmpty) {
                       return null;
                     }
-                    return _parseDecimal(value ?? '') == null
-                        ? 'Enter a valid bonus.'
+                    final basisPoints = _parseDecimal(value);
+                    return basisPoints == null ||
+                            basisPoints < 0 ||
+                            basisPoints > 10000
+                        ? 'Enter a percentage from 0 to 100.'
                         : null;
                   },
                 ),
-              if (_retailBonusKind != RetailBonusKind.freeInstallment)
                 const SizedBox(height: 16),
-              DropdownButtonFormField<RedemptionMode>(
-                initialValue: _redemptionMode,
-                decoration: const InputDecoration(
-                  labelText: 'Redemption valuation',
-                  border: OutlineInputBorder(),
+                TextFormField(
+                  key: const ValueKey('grace-days'),
+                  controller: _graceDaysController,
+                  decoration: const InputDecoration(
+                    labelText: 'Grace period (days)',
+                    border: OutlineInputBorder(),
+                  ),
+                  keyboardType: TextInputType.number,
+                  validator: (value) {
+                    final days = int.tryParse(value?.trim() ?? '');
+                    return days == null || days < 0
+                        ? 'Enter zero or more days.'
+                        : null;
+                  },
                 ),
-                items: RedemptionMode.values
-                    .map(
-                      (mode) => DropdownMenuItem(
-                        value: mode,
-                        child: Text(
-                          mode == RedemptionMode.cashValue
-                              ? 'Cash value'
-                              : 'Gold weight locked by installment',
-                        ),
+                const SizedBox(height: 16),
+                DropdownButtonFormField<String>(
+                  key: const ValueKey('late-fee-kind'),
+                  initialValue: _lateFeeKind,
+                  decoration: const InputDecoration(
+                    labelText: 'Late fee rule',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: '', child: Text('No late fee')),
+                    DropdownMenuItem(
+                      value: 'fixed',
+                      child: Text('Fixed amount'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'percentage',
+                      child: Text('Percentage of installment'),
+                    ),
+                  ],
+                  onChanged: _saving
+                      ? null
+                      : (kind) {
+                          if (kind != null) {
+                            setState(() {
+                              _lateFeeKind = kind;
+                              _lateFeeController.clear();
+                            });
+                          }
+                        },
+                ),
+                if (_lateFeeKind.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    key: const ValueKey('late-fee-value'),
+                    controller: _lateFeeController,
+                    decoration: InputDecoration(
+                      labelText: _lateFeeKind == 'fixed'
+                          ? 'Late fee amount (₹)'
+                          : 'Late fee percentage (%)',
+                      border: const OutlineInputBorder(),
+                    ),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    validator: (value) {
+                      if (_lateFeeKind.isEmpty) return null;
+                      if (value == null || value.trim().isEmpty) {
+                        return 'Enter the late fee value.';
+                      }
+                      final amount = _parseDecimal(value);
+                      if (amount == null || amount < 0) {
+                        return 'Enter a valid non-negative value.';
+                      }
+                      if (_lateFeeKind == 'percentage' && amount > 10000) {
+                        return 'Percentage cannot exceed 100.';
+                      }
+                      return null;
+                    },
+                  ),
+                ],
+                if (_mode == KittyMode.auction) ...[
+                  const SizedBox(height: 24),
+                  Text(
+                    'Auction settings',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<DividendBasis>(
+                    initialValue: _dividendBasis,
+                    decoration: const InputDecoration(
+                      labelText: 'Dividend basis',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: DividendBasis.values
+                        .map(
+                          (basis) => DropdownMenuItem(
+                            value: basis,
+                            child: Text(
+                              basis == DividendBasis.members
+                                  ? 'Per person'
+                                  : 'Per slot',
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (basis) {
+                      if (basis != null) {
+                        setState(() => _dividendBasis = basis);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  DropdownButtonFormField<DividendDisposition>(
+                    initialValue: _dividendDisposition,
+                    decoration: const InputDecoration(
+                      labelText: 'Dividend disposition',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: DividendDisposition.values
+                        .map(
+                          (disposition) => DropdownMenuItem(
+                            value: disposition,
+                            child: Text(
+                              disposition == DividendDisposition.nextInstallment
+                                  ? 'Credit next installment'
+                                  : 'Distribute separately',
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (disposition) {
+                      if (disposition != null) {
+                        setState(() => _dividendDisposition = disposition);
+                      }
+                    },
+                  ),
+                ],
+                if (_mode == KittyMode.retailGold) ...[
+                  const SizedBox(height: 24),
+                  Text(
+                    'Retail / Gold settings',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<RetailBonusKind>(
+                    initialValue: _retailBonusKind,
+                    decoration: const InputDecoration(
+                      labelText: 'Organizer bonus',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: RetailBonusKind.values
+                        .map(
+                          (kind) => DropdownMenuItem(
+                            value: kind,
+                            child: Text(_retailBonusLabel(kind)),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (kind) {
+                      if (kind != null) {
+                        setState(() => _retailBonusKind = kind);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  if (_retailBonusKind != RetailBonusKind.freeInstallment)
+                    TextFormField(
+                      controller: _bonusController,
+                      decoration: InputDecoration(
+                        labelText:
+                            _retailBonusKind == RetailBonusKind.bonusPercent
+                            ? 'Bonus percentage (%)'
+                            : 'Bonus amount (₹)',
+                        border: const OutlineInputBorder(),
                       ),
-                    )
-                    .toList(),
-                onChanged: (mode) {
-                  if (mode != null) {
-                    setState(() => _redemptionMode = mode);
-                  }
-                },
-              ),
-            ],
-            const SizedBox(height: 24),
-            FilledButton(
-              onPressed: _saving ? null : _save,
-              child: Text(
-                widget.existing == null ? 'Create kitty' : 'Save changes',
-              ),
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      validator: (value) {
+                        if (_mode != KittyMode.retailGold ||
+                            _retailBonusKind ==
+                                RetailBonusKind.freeInstallment) {
+                          return null;
+                        }
+                        return _parseDecimal(value ?? '') == null
+                            ? 'Enter a valid bonus.'
+                            : null;
+                      },
+                    ),
+                  if (_retailBonusKind != RetailBonusKind.freeInstallment)
+                    const SizedBox(height: 16),
+                  DropdownButtonFormField<RedemptionMode>(
+                    initialValue: _redemptionMode,
+                    decoration: const InputDecoration(
+                      labelText: 'Redemption valuation',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: RedemptionMode.values
+                        .map(
+                          (mode) => DropdownMenuItem(
+                            value: mode,
+                            child: Text(
+                              mode == RedemptionMode.cashValue
+                                  ? 'Cash value'
+                                  : 'Gold weight locked by installment',
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (mode) {
+                      if (mode != null) {
+                        setState(() => _redemptionMode = mode);
+                      }
+                    },
+                  ),
+                ],
+                const SizedBox(height: 24),
+                FilledButton(
+                  onPressed: _saving ? null : _save,
+                  child: Text(
+                    widget.existing == null ? 'Create kitty' : 'Save changes',
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

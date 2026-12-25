@@ -30,6 +30,8 @@ class MemberListPage extends StatefulWidget {
 
 class _MemberListPageState extends State<MemberListPage> {
   late Future<List<MemberRecord>> _members;
+  String _search = '';
+  bool _sortByName = true;
 
   @override
   void initState() {
@@ -200,59 +202,133 @@ class _MemberListPageState extends State<MemberListPage> {
             return const Center(child: CircularProgressIndicator());
           }
           final members = snapshot.data!;
+          final filtered =
+              members.where((member) {
+                if (_search.isEmpty) return true;
+                final query = _search.toLowerCase();
+                return member.name.toLowerCase().contains(query) ||
+                    (member.phone ?? '').contains(query);
+              }).toList()..sort(
+                (left, right) => _sortByName
+                    ? left.name.toLowerCase().compareTo(
+                        right.name.toLowerCase(),
+                      )
+                    : right.createdAt.compareTo(left.createdAt),
+              );
           if (members.isEmpty) {
-            return const Center(child: Text('Add a member to get started.'));
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(32),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.people_outline, size: 48),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'No members yet',
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text('Add a member to start organizing your group.'),
+                  ],
+                ),
+              ),
+            );
           }
-          return ListView.separated(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-            itemCount: members.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 8),
-            itemBuilder: (context, index) {
-              final member = members[index];
-              return Card(
-                child: ListTile(
-                  leading: const CircleAvatar(
-                    child: Icon(Icons.person_outline),
-                  ),
-                  title: Text(member.name),
-                  subtitle: Text(member.phone ?? 'No phone number'),
-                  trailing: PopupMenuButton<String>(
-                    onSelected: (action) {
-                      if (action == 'edit') {
-                        _openForm(member);
-                      } else if (action == 'history') {
-                        _openHistory(member);
-                      } else if (action == 'details') {
-                        _openDetails(member);
-                      } else if (action == 'enrollments') {
-                        _openKittyAssociations(member);
-                      } else if (action == 'export') {
-                        _exportProfile(member);
-                      }
+          return Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const ValueKey('member-search'),
+                        decoration: const InputDecoration(
+                          labelText: 'Search members',
+                          prefixIcon: Icon(Icons.search),
+                          border: OutlineInputBorder(),
+                        ),
+                        onChanged: (value) =>
+                            setState(() => _search = value.trim()),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton(
+                      tooltip: _sortByName ? 'Sort by newest' : 'Sort by name',
+                      onPressed: () =>
+                          setState(() => _sortByName = !_sortByName),
+                      icon: const Icon(Icons.sort),
+                    ),
+                  ],
+                ),
+              ),
+              if (filtered.isEmpty)
+                const Expanded(
+                  child: Center(child: Text('No members match this search.')),
+                )
+              else
+                Expanded(
+                  child: ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+                    itemCount: filtered.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (context, index) {
+                      final member = filtered[index];
+                      return Card(
+                        child: ListTile(
+                          leading: const CircleAvatar(
+                            child: Icon(Icons.person_outline),
+                          ),
+                          title: Text(member.name),
+                          subtitle: Text(member.phone ?? 'No phone number'),
+                          onTap: () => _openDetails(member),
+                          trailing: PopupMenuButton<String>(
+                            onSelected: (action) {
+                              if (action == 'edit') {
+                                _openForm(member);
+                              } else if (action == 'history') {
+                                _openHistory(member);
+                              } else if (action == 'details') {
+                                _openDetails(member);
+                              } else if (action == 'enrollments') {
+                                _openKittyAssociations(member);
+                              } else if (action == 'export') {
+                                _exportProfile(member);
+                              }
+                            },
+                            itemBuilder: (context) => const [
+                              PopupMenuItem(
+                                value: 'details',
+                                child: Text('View activity'),
+                              ),
+                              PopupMenuItem(
+                                value: 'enrollments',
+                                child: Text('Kitty enrollments'),
+                              ),
+                              PopupMenuItem(
+                                value: 'edit',
+                                child: Text('Edit member'),
+                              ),
+                              PopupMenuItem(
+                                value: 'history',
+                                child: Text('Reliability history'),
+                              ),
+                              PopupMenuItem(
+                                value: 'export',
+                                child: Text('Export profile'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
                     },
-                    itemBuilder: (context) => const [
-                      PopupMenuItem(
-                        value: 'details',
-                        child: Text('View activity'),
-                      ),
-                      PopupMenuItem(
-                        value: 'enrollments',
-                        child: Text('Kitty enrollments'),
-                      ),
-                      PopupMenuItem(value: 'edit', child: Text('Edit member')),
-                      PopupMenuItem(
-                        value: 'history',
-                        child: Text('Reliability history'),
-                      ),
-                      PopupMenuItem(
-                        value: 'export',
-                        child: Text('Export profile'),
-                      ),
-                    ],
                   ),
                 ),
-              );
-            },
+            ],
           );
         },
       ),
