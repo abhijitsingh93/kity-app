@@ -1,4 +1,5 @@
 import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kitty_manager/core/database/app_database.dart';
 import 'package:kitty_manager/core/domain/cycle_schedule.dart';
@@ -11,6 +12,41 @@ import 'package:kitty_manager/features/members/member_model.dart';
 import 'package:kitty_manager/features/members/member_repository.dart';
 
 void main() {
+  test(
+    'dashboard load has a measured baseline for representative local data',
+    () async {
+      final database = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(database.close);
+
+      for (var index = 0; index < 30; index++) {
+        await KittyRepository(database).save(
+          KittyRecord(
+            id: 'benchmark-kitty-$index',
+            name: 'Benchmark group $index',
+            mode: KittyMode.luckyDraw,
+            installmentPaise: 10000,
+            cycleCount: 12,
+            frequency: CycleFrequency.monthly,
+            firstDueDate: DateTime.utc(2026, 1, 1),
+            graceDays: 0,
+            createdAt: DateTime.utc(2025, 12, 1),
+          ),
+        );
+      }
+
+      final stopwatch = Stopwatch()..start();
+      final snapshot = await DashboardRepository(database)
+          .load(now: DateTime.utc(2026, 1, 15));
+      stopwatch.stop();
+      debugPrint(
+        'Dashboard baseline: ${stopwatch.elapsedMilliseconds} ms '
+        'for ${snapshot.activeKitties} active kitties',
+      );
+
+      expect(snapshot.activeKitties, 30);
+    },
+  );
+
   test('dashboard aggregates active local records while offline', () async {
     final database = AppDatabase.forTesting(NativeDatabase.memory());
     addTearDown(database.close);

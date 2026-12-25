@@ -42,17 +42,24 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
   }
 
   Future<void> _refresh() async {
-    final enabled = await _lock.isEnabled();
-    if (mounted) setState(() => _enabled = enabled);
+    try {
+      final enabled = await _lock.isEnabled();
+      if (mounted) setState(() => _enabled = enabled);
+    } catch (_) {
+      if (mounted) setState(() => _enabled = false);
+    }
   }
 
   Future<void> _configurePin() async {
     try {
       await _lock.configurePin(_pinController.text);
+      if (!mounted) return;
       _pinController.clear();
       await _refresh();
+      if (!mounted) return;
       setState(() => _message = 'App PIN configured.');
     } on ArgumentError catch (error) {
+      if (!mounted) return;
       setState(() => _message = error.message.toString());
     }
   }
@@ -70,12 +77,14 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
         bytes: bytes,
         mimeType: 'application/octet-stream',
       );
+      if (!mounted) return;
       setState(
         () => _message = saved == null
             ? 'Backup export cancelled.'
             : 'Encrypted backup exported.',
       );
     } catch (error) {
+      if (!mounted) return;
       setState(() => _message = 'Backup export failed: $error');
     }
   }
@@ -83,6 +92,7 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
   Future<void> _exportAccounting() async {
     final kitties = await widget.database.select(widget.database.kitties).get();
     if (kitties.isEmpty) {
+      if (!mounted) return;
       setState(
         () => _message = 'Create a kitty before exporting accounting records.',
       );
@@ -98,12 +108,14 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
         bytes: bytes,
         mimeType: 'text/csv',
       );
+      if (!mounted) return;
       setState(
         () => _message = saved == null
             ? 'Accounting export cancelled.'
             : 'Accounting CSV exported.',
       );
     } catch (error) {
+      if (!mounted) return;
       setState(() => _message = 'Accounting export failed: $error');
     }
   }
@@ -111,6 +123,7 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
   Future<void> _exportAccountingWorkbook() async {
     final kitties = await widget.database.select(widget.database.kitties).get();
     if (kitties.isEmpty) {
+      if (!mounted) return;
       setState(
         () => _message = 'Create a kitty before exporting accounting records.',
       );
@@ -128,12 +141,14 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
         mimeType:
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       );
+      if (!mounted) return;
       setState(
         () => _message = saved == null
             ? 'Workbook export cancelled.'
             : 'Accounting workbook exported.',
       );
     } catch (error) {
+      if (!mounted) return;
       setState(() => _message = 'Workbook export failed: $error');
     }
   }
@@ -199,11 +214,14 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
       );
       if (confirmed == true) {
         await service.restoreConfirmed(backup);
+        if (!mounted) return;
         setState(() => _message = 'Backup restored successfully.');
       }
     } on FormatException catch (error) {
+      if (!mounted) return;
       setState(() => _message = error.message);
     } catch (error) {
+      if (!mounted) return;
       setState(() => _message = 'Restore failed: $error');
     }
   }
@@ -244,6 +262,7 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
               onPressed: () async {
                 await _lock.disable();
                 await _refresh();
+                if (!mounted) return;
                 setState(() => _message = 'App PIN disabled.');
               },
               child: const Text('Disable PIN'),

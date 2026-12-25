@@ -1,7 +1,6 @@
-import 'dart:typed_data';
-
 import 'package:excel/excel.dart' show Excel;
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_contacts/flutter_contacts.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:image_picker/image_picker.dart';
@@ -190,7 +189,20 @@ class ReceiptPhotoGateway {
 class DocumentFactory {
   Future<Uint8List> createPdf(List<pw.Widget> pages) async {
     final document = pw.Document();
-    document.addPage(pw.MultiPage(build: (_) => pages));
+    final regular = pw.Font.ttf(
+      await rootBundle.load('assets/fonts/NotoSans.ttf'),
+    );
+    final devanagari = pw.Font.ttf(
+      await rootBundle.load('assets/fonts/NotoSansDevanagari.ttf'),
+    );
+    final theme = pw.ThemeData.withFont(
+      base: regular,
+      bold: regular,
+      italic: regular,
+      boldItalic: regular,
+      fontFallback: [devanagari],
+    );
+    document.addPage(pw.MultiPage(theme: theme, build: (_) => pages));
     return Uint8List.fromList(await document.save());
   }
 

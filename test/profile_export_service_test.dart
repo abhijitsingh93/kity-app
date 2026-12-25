@@ -14,6 +14,8 @@ import 'package:kitty_manager/features/members/member_model.dart';
 import 'package:kitty_manager/features/members/member_repository.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   test(
     'member workbooks include stored fields and omit database IDs',
     () async {
@@ -23,7 +25,7 @@ void main() {
       await members.save(
         MemberRecord(
           id: 'member-1',
-          name: 'Asha Singh',
+          name: 'Asha सिंह',
           phone: '9876543210',
           upiId: 'asha@upi',
           notes: 'Prefers WhatsApp',
@@ -45,14 +47,14 @@ void main() {
         memberId: 'member-1',
       );
       final individualValues = _sheetValues(individual, 'Member Profiles');
-      expect(individualValues, containsAll(['Asha Singh', '9876543210']));
+      expect(individualValues, containsAll(['Asha सिंह', '9876543210']));
       expect(individualValues, containsAll(['asha@upi', 'Prefers WhatsApp']));
       expect(individualValues, containsAll(['Ravi Singh', 'Ravi']));
       expect(individualValues, isNot(contains('member-1')));
 
       final bulk = await service.createMemberWorkbook();
       final bulkValues = _sheetValues(bulk, 'Member Profiles');
-      expect(bulkValues, containsAll(['Asha Singh', 'Neha Patel']));
+      expect(bulkValues, containsAll(['Asha सिंह', 'Neha Patel']));
       expect(bulkValues, contains('Not provided'));
       expect(bulkValues, isNot(contains('member-2')));
 

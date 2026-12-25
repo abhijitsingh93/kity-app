@@ -13,6 +13,24 @@ import 'package:kitty_manager/main.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  testWidgets('dashboard remains layout-safe at phone and wide windows', (
+    tester,
+  ) async {
+    final database = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(database.close);
+
+    for (final size in const [Size(400, 800), Size(1280, 720)]) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(KittyManagerApp(database: database));
+      await tester.pumpAndSettle();
+      expect(find.text('Your kitty overview'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('dashboard shows setup guidance and opens kitty setup', (
     tester,
   ) async {
