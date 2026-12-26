@@ -1,10 +1,11 @@
 import 'dart:convert';
-import 'package:drift/drift.dart';
+import 'dart:typed_data';
+
 import 'package:excel/excel.dart';
 
 import '../../core/database/app_database.dart';
-import '../../core/domain/money.dart';
 import '../../core/platform/device_integrations.dart';
+import 'financial_report_service.dart';
 
 class AccountingExportService {
   AccountingExportService(this.database, this.documents);
@@ -13,96 +14,261 @@ class AccountingExportService {
   final DocumentFactory documents;
 
   Future<Uint8List> createCsvSnapshot(String kittyId) async {
-    final kitty = await (database.select(
-      database.kitties,
-    )..where((row) => row.id.equals(kittyId))).getSingleOrNull();
-    if (kitty == null) throw ArgumentError('Kitty not found.');
+    final report = await FinancialReportService(database)
+        .createKittyReport(kittyId);
+    final totals = report.totals;
     final buffer = StringBuffer()
-      ..writeln('record,member,cycle,amountPaise,amountDisplay,paymentMode,date');
-    final ledgerRows = await database
-        .customSelect(
-          '''
-          SELECT c.cycle_number AS cycle_number,
-                 c.payout_status AS payout_status,
-                 c.payout_paise AS payout_paise,
-                 d.id AS due_id,
-                 d.amount_paise AS due_amount,
-                 m.name AS member_name,
-                 p.amount_paise AS payment_amount,
-                 p.payment_mode AS payment_mode,
-                 p.paid_at AS paid_at
-          FROM kitty_cycles c
-          LEFT JOIN installment_dues d ON d.cycle_id = c.id
-          LEFT JOIN slot_holders h ON h.id = d.slot_holder_id
-          LEFT JOIN members m ON m.id = h.member_id
-          LEFT JOIN payments p ON p.due_id = d.id
-          WHERE c.kitty_id = ?
-          ORDER BY c.cycle_number ASC, m.name ASC, p.paid_at ASC
-          ''',
-          variables: [Variable.withString(kittyId)],
-        )
-        .get();
-    final emittedDueIds = <String>{};
-    final emittedPayoutCycles = <int>{};
-    for (final row in ledgerRows) {
-      final cycleNumber = row.read<int>('cycle_number');
-      final dueId = row.readNullable<String>('due_id');
-      if (dueId != null && !emittedDueIds.contains(dueId)) {
-        final paymentAmount = row.readNullable<int>('payment_amount');
-        if (paymentAmount == null) {
-          final memberName = row.read<String>('member_name');
-          final dueAmount = row.read<int>('due_amount');
-          buffer.writeln(
-            'due,${_csv(memberName)},$cycleNumber,$dueAmount,'
-            '${_csv(Money.fromPaise(dueAmount).format())},,',
-          );
-          emittedDueIds.add(dueId);
-        }
-      }
-      final paymentAmount = row.readNullable<int>('payment_amount');
-      if (paymentAmount != null) {
-        final memberName = row.read<String>('member_name');
-        final paymentMode = row.read<String>('payment_mode');
-        final paidAt = row.read<int>('paid_at');
-        final date = DateTime.fromMillisecondsSinceEpoch(
-          paidAt,
-          isUtc: true,
-        ).toIso8601String();
+      ..writeln(
+        'record,member,slot,cycle,dueDate,transactionDate,installmentPaise,'
+        'dividendCreditPaise,penaltyPaise,netPayablePaise,paidPaise,'
+        'outstandingPaise,overpaidPaise,payoutPaise,paymentMode,reference,status',
+      )
+      ..writeln(
+        _csvRow([
+          'summary',
+          report.entityName,
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          totals.netPayablePaise.toString(),
+          totals.paidPaise.toString(),
+          totals.outstandingPaise.toString(),
+          totals.overpaidPaise.toString(),
+          totals.payoutPaise.toString(),
+          '',
+          '',
+          'Report totals',
+        ]),
+      );
+    if (report.dues.isEmpty && report.payouts.isEmpty) {
+      buffer.writeln(
+        _csvRow([
+          'empty',
+          report.entityName,
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          'No financial activity recorded.',
+        ]),
+      );
+    }
+    for (final due in report.dues) {
+      buffer.writeln(
+        _csvRow([
+          'due',
+          due.memberName,
+          due.slotNumber.toString(),
+          due.cycleNumber.toString(),
+          due.dueDate.toUtc().toIso8601String(),
+          '',
+          due.installmentPaise.toString(),
+          due.dividendCreditPaise.toString(),
+          due.penaltyPaise.toString(),
+          due.netPayablePaise.toString(),
+          due.paidPaise.toString(),
+          due.outstandingPaise.toString(),
+          due.overpaidPaise.toString(),
+          '',
+          '',
+          '',
+          due.status,
+        ]),
+      );
+      for (final payment in due.payments) {
         buffer.writeln(
-          'payment,${_csv(memberName)},$cycleNumber,'
-          '$paymentAmount,${_csv(Money.fromPaise(paymentAmount).format())},'
-          '$paymentMode,${_csv(date)}',
+          _csvRow([
+            'payment',
+            due.memberName,
+            due.slotNumber.toString(),
+            due.cycleNumber.toString(),
+            '',
+            payment.date.toUtc().toIso8601String(),
+            '',
+            '',
+            '',
+            '',
+            payment.amountPaise.toString(),
+            '',
+            '',
+            '',
+            payment.mode,
+            payment.reference ?? '',
+            'Paid',
+          ]),
         );
       }
-      if (row.read<String>('payout_status') == 'paid' &&
-          emittedPayoutCycles.add(cycleNumber)) {
-        final payoutPaise = row.readNullable<int>('payout_paise') ?? 0;
-        buffer.writeln(
-          'payout,,$cycleNumber,$payoutPaise,'
-          '${_csv(Money.fromPaise(payoutPaise).format())},,',
-        );
-      }
+    }
+    for (final payout in report.payouts) {
+      buffer.writeln(
+        _csvRow([
+          'payout',
+          payout.memberName,
+          payout.slotNumber.toString(),
+          payout.cycleNumber.toString(),
+          '',
+          payout.date.toUtc().toIso8601String(),
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          payout.amountPaise.toString(),
+          payout.mode,
+          '',
+          'Paid',
+        ]),
+      );
     }
     return Uint8List.fromList(utf8.encode(buffer.toString()));
   }
 
   Future<Uint8List> createWorkbook(String kittyId) async {
-    final kitty = await (database.select(
-      database.kitties,
-    )..where((row) => row.id.equals(kittyId))).getSingle();
-    final csv = utf8.decode(await createCsvSnapshot(kittyId));
-    final lines = csv.split('\n').where((line) => line.isNotEmpty).toList();
+    final report = await FinancialReportService(database)
+        .createKittyReport(kittyId);
+    final totals = report.totals;
     return documents.createWorkbook((workbook) {
-      final sheet = workbook['Accounting'];
-      sheet.appendRow([TextCellValue('kitty'), TextCellValue(kitty.name)]);
-      for (final line in lines) {
-        sheet.appendRow([
-          for (final column in line.split(','))
-            TextCellValue(column.replaceAll('"', '').trim()),
+      final summary = workbook['Summary'];
+      summary.appendRow([
+        TextCellValue('Kitty'),
+        TextCellValue(report.entityName),
+      ]);
+      summary.appendRow([
+        TextCellValue('Generated'),
+        TextCellValue(report.generatedAt.toUtc().toIso8601String()),
+      ]);
+      summary.appendRow([
+        TextCellValue('Net payable (paise)'),
+        IntCellValue(totals.netPayablePaise),
+      ]);
+      summary.appendRow([
+        TextCellValue('Paid (paise)'),
+        IntCellValue(totals.paidPaise),
+      ]);
+      summary.appendRow([
+        TextCellValue('Outstanding (paise)'),
+        IntCellValue(totals.outstandingPaise),
+      ]);
+      summary.appendRow([
+        TextCellValue('Overpaid (paise)'),
+        IntCellValue(totals.overpaidPaise),
+      ]);
+      summary.appendRow([
+        TextCellValue('Payouts (paise)'),
+        IntCellValue(totals.payoutPaise),
+      ]);
+      if (report.dues.isEmpty && report.payouts.isEmpty) {
+        summary.appendRow([
+          TextCellValue('Activity'),
+          TextCellValue('No financial activity recorded.'),
+        ]);
+      }
+
+      final transactions = workbook['Transactions'];
+      transactions.appendRow([
+        TextCellValue('Record'),
+        TextCellValue('Member'),
+        TextCellValue('Slot'),
+        TextCellValue('Cycle'),
+        TextCellValue('Due date'),
+        TextCellValue('Transaction date'),
+        TextCellValue('Installment paise'),
+        TextCellValue('Dividend credit paise'),
+        TextCellValue('Penalty paise'),
+        TextCellValue('Net payable paise'),
+        TextCellValue('Paid paise'),
+        TextCellValue('Outstanding paise'),
+        TextCellValue('Overpaid paise'),
+        TextCellValue('Payout paise'),
+        TextCellValue('Payment mode'),
+        TextCellValue('Reference'),
+        TextCellValue('Status'),
+      ]);
+      for (final due in report.dues) {
+        transactions.appendRow([
+          TextCellValue('Due'),
+          TextCellValue(due.memberName),
+          IntCellValue(due.slotNumber),
+          IntCellValue(due.cycleNumber),
+          TextCellValue(due.dueDate.toUtc().toIso8601String()),
+          TextCellValue(''),
+          IntCellValue(due.installmentPaise),
+          IntCellValue(due.dividendCreditPaise),
+          IntCellValue(due.penaltyPaise),
+          IntCellValue(due.netPayablePaise),
+          IntCellValue(due.paidPaise),
+          IntCellValue(due.outstandingPaise),
+          IntCellValue(due.overpaidPaise),
+          IntCellValue(0),
+          TextCellValue(''),
+          TextCellValue(''),
+          TextCellValue(due.status),
+        ]);
+        for (final payment in due.payments) {
+          transactions.appendRow([
+            TextCellValue('Payment'),
+            TextCellValue(due.memberName),
+            IntCellValue(due.slotNumber),
+            IntCellValue(due.cycleNumber),
+            TextCellValue(''),
+            TextCellValue(payment.date.toUtc().toIso8601String()),
+            IntCellValue(0),
+            IntCellValue(0),
+            IntCellValue(0),
+            IntCellValue(0),
+            IntCellValue(payment.amountPaise),
+            IntCellValue(0),
+            IntCellValue(0),
+            IntCellValue(0),
+            TextCellValue(payment.mode),
+            TextCellValue(payment.reference ?? ''),
+            TextCellValue('Paid'),
+          ]);
+        }
+      }
+      for (final payout in report.payouts) {
+        transactions.appendRow([
+          TextCellValue('Payout'),
+          TextCellValue(payout.memberName),
+          IntCellValue(payout.slotNumber),
+          IntCellValue(payout.cycleNumber),
+          TextCellValue(''),
+          TextCellValue(payout.date.toUtc().toIso8601String()),
+          IntCellValue(0),
+          IntCellValue(0),
+          IntCellValue(0),
+          IntCellValue(0),
+          IntCellValue(0),
+          IntCellValue(0),
+          IntCellValue(0),
+          IntCellValue(payout.amountPaise),
+          TextCellValue(payout.mode),
+          TextCellValue(''),
+          TextCellValue('Paid'),
         ]);
       }
     });
   }
 
-  String _csv(String value) => '"${value.replaceAll('"', '""')}"';
+  String _csvRow(List<String> values) =>
+      values.map((value) => _csv(value)).join(',');
+
+  String _csv(String value) =>
+      '"${value.replaceAll('"', '""').replaceAll('\r', ' ').replaceAll('\n', ' ')}"';
 }

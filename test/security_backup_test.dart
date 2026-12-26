@@ -197,7 +197,7 @@ void main() {
         DocumentFactory(),
       ).createCsvSnapshot('kitty-export');
       final csv = utf8.decode(bytes);
-      expect(csv, contains('record,member,cycle'));
+      expect(csv, contains('record,member,slot,cycle'));
     },
   );
 }

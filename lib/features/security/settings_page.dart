@@ -99,12 +99,16 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
       return;
     }
     try {
+      final kittyName = kitties.first.name.replaceAll(
+        RegExp(r'[^A-Za-z0-9_-]'),
+        '_',
+      );
       final bytes = await AccountingExportService(
         widget.database,
         DocumentFactory(),
       ).createCsvSnapshot(kitties.first.id);
       final saved = await FilePicker.saveFile(
-        fileName: 'accounting-${kitties.first.id}.csv',
+        fileName: 'accounting-$kittyName.csv',
         bytes: bytes,
         mimeType: 'text/csv',
       );
@@ -131,12 +135,16 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
     }
 
     try {
+      final kittyName = kitties.first.name.replaceAll(
+        RegExp(r'[^A-Za-z0-9_-]'),
+        '_',
+      );
       final bytes = await AccountingExportService(
         widget.database,
         DocumentFactory(),
       ).createWorkbook(kitties.first.id);
       final saved = await FilePicker.saveFile(
-        fileName: 'accounting-${kitties.first.id}.xlsx',
+        fileName: 'accounting-$kittyName.xlsx',
         bytes: bytes,
         mimeType:
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
