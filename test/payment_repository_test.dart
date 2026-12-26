@@ -296,11 +296,11 @@ void main() {
     await tester.pumpWidget(KittyManagerApp(database: database));
     await tester.tap(find.text('Ledger'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Overdue'));
+    await tester.tap(_choiceChip('Overdue'));
     await tester.pumpAndSettle();
     expect(find.text('Overdue group · Cycle 1'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Paid'));
+    await tester.tap(_choiceChip('Paid'));
     await tester.pumpAndSettle();
     expect(find.text('No dues match this filter.'), findsOneWidget);
   });
@@ -376,11 +376,11 @@ void main() {
       expect(find.textContaining('Kitty A · Cycle 1'), findsWidgets);
       expect(find.text('Kitty B · Cycle 1'), findsNothing);
 
-      await tester.tap(find.widgetWithText(ChoiceChip, 'Paid'));
+      await tester.tap(_choiceChip('Paid'));
       await tester.pumpAndSettle();
       expect(find.text('Asha · Slot 2'), findsOneWidget);
       expect(find.text('Kitty B · Cycle 1'), findsNothing);
-      await tester.tap(find.widgetWithText(ChoiceChip, 'All'));
+      await tester.tap(_choiceChip('All'));
       await tester.pumpAndSettle();
 
       final memberFilter = find.byKey(const ValueKey('ledger-member-filter'));
@@ -443,6 +443,14 @@ void main() {
       expect(find.text('Kitty B · Cycle 1'), findsOneWidget);
     },
   );
+}
+
+Finder _choiceChip(String prefix) {
+  return find.byWidgetPredicate((widget) {
+    if (widget is! ChoiceChip) return false;
+    final label = widget.label;
+    return label is Text && (label.data ?? '').startsWith(prefix);
+  });
 }
 
 KittyRecord _kitty({

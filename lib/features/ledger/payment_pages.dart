@@ -185,7 +185,26 @@ class _LedgerPageState extends State<LedgerPage> {
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return Center(
-            child: Text('Could not load ledger: ${snapshot.error}'),
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.error_outline, size: 48),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Could not load ledger: ${snapshot.error}',
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    onPressed: () => setState(() => _dues = _loadDues()),
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Retry'),
+                  ),
+                ],
+              ),
+            ),
           );
         }
         if (!snapshot.hasData) {
@@ -200,6 +219,10 @@ class _LedgerPageState extends State<LedgerPage> {
                       due.cycleNumber == widget.cycleNumber),
             )
             .toList();
+        final statusCount = <DueStatus, int>{
+          for (final status in DueStatus.values)
+            status: dues.where((due) => due.status == status).length,
+        };
         final header = <Widget>[
           Text(
             'Installment ledger',
@@ -218,11 +241,31 @@ class _LedgerPageState extends State<LedgerPage> {
           Wrap(
             spacing: 8,
             children: [
-              _statusFilter(label: 'All', status: null),
+              _statusFilter(label: 'All · ${dues.length}', status: null),
               for (final status in DueStatus.values)
-                _statusFilter(label: status.label, status: status),
+                _statusFilter(
+                  label: '${status.label} · ${statusCount[status] ?? 0}',
+                  status: status,
+                ),
             ],
           ),
+          if (_selectedStatus != null ||
+              _selectedKittyId != null ||
+              _selectedMemberId != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => setState(() {
+                  _selectedStatus = null;
+                  _selectedKittyId = null;
+                  _selectedMemberId = null;
+                  _memberOptions = null;
+                  _dues = _loadDues();
+                }),
+                icon: const Icon(Icons.clear),
+                label: const Text('Clear filters'),
+              ),
+            ),
           const SizedBox(height: 8),
         ];
         final isUnfiltered = _showsEnrollmentFilters
@@ -247,7 +290,14 @@ class _LedgerPageState extends State<LedgerPage> {
               return Padding(
                 padding: const EdgeInsets.symmetric(vertical: 48),
                 child: Center(
-                  child: Text(emptyMessage, textAlign: TextAlign.center),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.receipt_long_outlined, size: 48),
+                      const SizedBox(height: 12),
+                      Text(emptyMessage, textAlign: TextAlign.center),
+                    ],
+                  ),
                 ),
               );
             }
@@ -288,6 +338,16 @@ class _LedgerPageState extends State<LedgerPage> {
               'Paid ${Money.fromPaise(row.amountPaidPaise).format()} of '
               '${Money.fromPaise(row.installmentAfterCreditPaise).format()}',
             ),
+            if (!fullyPaid) ...[
+              const SizedBox(height: 8),
+              Text(
+                '${Money.fromPaise(outstanding).format()} outstanding',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  color: Theme.of(context).colorScheme.error,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
             if (row.due.dividendCreditPaise > 0)
               Text(
                 'Auction dividend credit '

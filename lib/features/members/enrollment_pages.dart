@@ -275,12 +275,10 @@ class _EnrollmentFormPageState extends State<EnrollmentFormPage> {
         .toList(growable: false);
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            flex: 3,
-            child: DropdownButtonFormField<String>(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final fields = <Widget>[
+            DropdownButtonFormField<String>(
               key: ValueKey('enrollment-holder-$index'),
               initialValue: holder.memberId,
               decoration: InputDecoration(
@@ -300,11 +298,7 @@ class _EnrollmentFormPageState extends State<EnrollmentFormPage> {
                   ? null
                   : (value) => setState(() => holder.memberId = value),
             ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            flex: 2,
-            child: TextFormField(
+            TextFormField(
               controller: holder.share,
               decoration: const InputDecoration(
                 labelText: 'Share %',
@@ -320,19 +314,51 @@ class _EnrollmentFormPageState extends State<EnrollmentFormPage> {
                     : null;
               },
             ),
-          ),
-          if (_holders.length > 1)
-            IconButton(
-              tooltip: 'Remove holder',
-              onPressed: _saving
-                  ? null
-                  : () {
-                      setState(() => _holders.removeAt(index));
-                      holder.dispose();
-                    },
-              icon: const Icon(Icons.remove_circle_outline),
-            ),
-        ],
+          ];
+          if (constraints.maxWidth < 420) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                fields[0],
+                const SizedBox(height: 10),
+                fields[1],
+                if (_holders.length > 1)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: _saving
+                          ? null
+                          : () {
+                              setState(() => _holders.removeAt(index));
+                              holder.dispose();
+                            },
+                      icon: const Icon(Icons.remove_circle_outline),
+                      label: const Text('Remove holder'),
+                    ),
+                  ),
+              ],
+            );
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(flex: 3, child: fields[0]),
+              const SizedBox(width: 10),
+              Expanded(flex: 2, child: fields[1]),
+              if (_holders.length > 1)
+                IconButton(
+                  tooltip: 'Remove holder',
+                  onPressed: _saving
+                      ? null
+                      : () {
+                          setState(() => _holders.removeAt(index));
+                          holder.dispose();
+                        },
+                  icon: const Icon(Icons.remove_circle_outline),
+                ),
+            ],
+          );
+        },
       ),
     );
   }

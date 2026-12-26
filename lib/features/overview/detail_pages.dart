@@ -268,13 +268,34 @@ class _KittyDetailPageState extends State<KittyDetailPage> {
               }
               final action = snapshot.data!;
               return Card(
-                child: ListTile(
+                child: Padding(
                   key: const ValueKey('kitty-next-action'),
-                  leading: const Icon(Icons.auto_awesome_outlined),
-                  title: Text(action.label),
-                  subtitle: Text(action.subtitle),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => _runNextAction(action),
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.auto_awesome_outlined),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              action.label,
+                              style: Theme.of(context).textTheme.titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(action.subtitle),
+                      const SizedBox(height: 12),
+                      FilledButton(
+                        onPressed: () => _runNextAction(action),
+                        child: Text(action.label),
+                      ),
+                    ],
+                  ),
                 ),
               );
             },

@@ -1,7 +1,14 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'database_backup.dart';
 
 part 'app_database.g.dart';
+
+const int _databaseSchemaVersion = 2;
 
 @TableIndex(name: 'kitties_status_created', columns: {#status, #createdAt})
 class Kitties extends Table {
@@ -173,7 +180,10 @@ class Payouts extends Table {
   ];
 }
 
-@TableIndex(name: 'payout_allocations_slot_holder', columns: {#slotHolderId, #payoutId})
+@TableIndex(
+  name: 'payout_allocations_slot_holder',
+  columns: {#slotHolderId, #payoutId},
+)
 class PayoutAllocations extends Table {
   TextColumn get id => text()();
   TextColumn get payoutId =>
@@ -285,7 +295,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => _databaseSchemaVersion;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -293,6 +303,12 @@ class AppDatabase extends _$AppDatabase {
       await migrator.createAll();
     },
     onUpgrade: (migrator, from, to) async {
+      if (from > to) {
+        throw StateError(
+          'Unsupported downgrade: database schema $from is newer than '
+          'application schema $to.',
+        );
+      }
       if (from < 2) {
         await customStatement(
           'CREATE INDEX IF NOT EXISTS kitties_status_created '
@@ -321,10 +337,55 @@ class AppDatabase extends _$AppDatabase {
       if (result.read<int>('foreign_keys') != 1) {
         throw StateError('SQLite foreign-key enforcement is unavailable.');
       }
+      final integrity = await customSelect('PRAGMA integrity_check').get();
+      if (integrity.length != 1 ||
+          integrity.single.read<String>('integrity_check') != 'ok') {
+        throw StateError(
+          'SQLite integrity validation failed. Existing data was not reset.',
+        );
+      }
     },
   );
 }
 
 QueryExecutor _openConnection() {
-  return driftDatabase(name: 'kitty_manager');
+  return driftDatabase(
+    name: 'kitty_manager',
+    native: DriftNativeOptions(
+      databasePath: () async {
+        final directory = await getApplicationDocumentsDirectory();
+        return '${directory.path}${Platform.pathSeparator}kitty_manager.sqlite';
+      },
+      setup: (database) {
+        final databaseList = database.select('PRAGMA database_list');
+        final mainDatabase = databaseList.firstWhere(
+          (row) => row['name'] == 'main',
+          orElse: () => databaseList.first,
+        );
+        final databasePath = mainDatabase['file'] as String?;
+        if (databasePath == null || databasePath.isEmpty) {
+          return;
+        }
+
+        final versionRows = database.select('PRAGMA user_version');
+        final fromVersion = versionRows.isEmpty
+            ? 0
+            : versionRows.first['user_version'] as int;
+        if (fromVersion > _databaseSchemaVersion) {
+          throw StateError(
+            'Unsupported database schema $fromVersion. '
+            'This application supports schema $_databaseSchemaVersion or older.',
+          );
+        }
+        if (fromVersion > 0 && fromVersion < _databaseSchemaVersion) {
+          database.execute('PRAGMA wal_checkpoint(FULL)');
+          DatabaseBackupSupport.createPreMigrationBackup(
+            databaseFile: File(databasePath),
+            fromVersion: fromVersion,
+            toVersion: _databaseSchemaVersion,
+          );
+        }
+      },
+    ),
+  );
 }
