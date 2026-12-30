@@ -89,6 +89,8 @@ class _KittyHomeShellState extends State<KittyHomeShell> {
   DueStatus? _ledgerInitialStatus;
   bool _locked = false;
   bool _lockChecked = false;
+  final Map<int, Widget> _primaryPageCache = {};
+  final Set<int> _visitedPrimaryPages = {0};
 
   @override
   void initState() {
@@ -203,8 +205,12 @@ class _KittyHomeShellState extends State<KittyHomeShell> {
           ],
         );
         void onDestinationSelected(int index) {
+          _visitedPrimaryPages.add(index);
           if (index != 3) {
             _ledgerInitialStatus = null;
+          }
+          if (index == 3 && _ledgerInitialStatus == null) {
+            _primaryPageCache.remove(3);
           }
           setState(() => _selectedIndex = index);
         }
@@ -246,7 +252,7 @@ class _KittyHomeShellState extends State<KittyHomeShell> {
                   child: Center(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 1100),
-                      child: SafeArea(child: _selectedPage()),
+                      child: SafeArea(child: _primaryPagesView()),
                     ),
                   ),
                 ),
@@ -257,7 +263,7 @@ class _KittyHomeShellState extends State<KittyHomeShell> {
 
         return Scaffold(
           appBar: appBar,
-          body: SafeArea(child: _selectedPage()),
+          body: SafeArea(child: _primaryPagesView()),
           bottomNavigationBar: NavigationBar(
             selectedIndex: _selectedIndex,
             destinations: _destinations,
@@ -268,64 +274,92 @@ class _KittyHomeShellState extends State<KittyHomeShell> {
     );
   }
 
-  Widget _selectedPage() {
+  Widget _primaryPagesView() {
+    return IndexedStack(
+      index: _selectedIndex,
+      children: [
+        for (var index = 0; index < _destinations.length; index++)
+          _visitedPrimaryPages.contains(index)
+              ? _primaryPageAt(index)
+              : const SizedBox.shrink(),
+      ],
+    );
+  }
+
+  Widget _primaryPageAt(int index) {
+    final cached = _primaryPageCache[index];
+    if (cached != null) {
+      return cached;
+    }
     final database = widget.database;
-    if (_selectedIndex == 0) {
+    Widget page;
+    if (index == 0) {
       if (database == null) {
-        return const DashboardPlaceholder();
+        page = const DashboardPlaceholder();
+      } else {
+        page = DashboardPage(
+          repository: DashboardRepository(database),
+          onOpenKitties: () => setState(() {
+            _visitedPrimaryPages.add(1);
+            _selectedIndex = 1;
+          }),
+          onOpenMembers: () => setState(() {
+            _visitedPrimaryPages.add(2);
+            _selectedIndex = 2;
+          }),
+          onOpenLedger: () => setState(() {
+            _visitedPrimaryPages.add(3);
+            _ledgerInitialStatus = DueStatus.overdue;
+            _primaryPageCache.remove(3);
+            _selectedIndex = 3;
+          }),
+          onOpenDraw: (kittyId, cycleNumber) async {
+            final kitty = await KittyRepository(database).findById(kittyId);
+            if (!mounted || kitty == null) return;
+            await Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => kitty.mode == KittyMode.auction
+                    ? AuctionCyclesPage(
+                        kitty: kitty,
+                        repository: AuctionRepository(database),
+                        cycleNumber: cycleNumber,
+                      )
+                    : DrawCyclesPage(
+                        kitty: kitty,
+                        repository: DrawRepository(database),
+                        cycleNumber: cycleNumber,
+                      ),
+              ),
+            );
+          },
+        );
       }
-      return DashboardPage(
-        repository: DashboardRepository(database),
-        onOpenKitties: () => setState(() => _selectedIndex = 1),
-        onOpenMembers: () => setState(() => _selectedIndex = 2),
-        onOpenLedger: () => setState(() {
-          _ledgerInitialStatus = DueStatus.overdue;
-          _selectedIndex = 3;
-        }),
-        onOpenDraw: (kittyId, cycleNumber) async {
-          final kitty = await KittyRepository(database).findById(kittyId);
-          if (!mounted || kitty == null) return;
-          await Navigator.of(context).push<void>(
-            MaterialPageRoute(
-              builder: (_) => kitty.mode == KittyMode.auction
-                  ? AuctionCyclesPage(
-                      kitty: kitty,
-                      repository: AuctionRepository(database),
-                      cycleNumber: cycleNumber,
-                    )
-                  : DrawCyclesPage(
-                      kitty: kitty,
-                      repository: DrawRepository(database),
-                      cycleNumber: cycleNumber,
-                    ),
-            ),
-          );
-        },
-      );
+    } else if (database == null) {
+      page = EmptyFeaturePage(title: _destinations[index].label);
+    } else {
+      page = switch (index) {
+        1 => KittyListPage(
+          database: database,
+          repository: KittyRepository(database),
+          auctionRepository: AuctionRepository(database),
+          drawRepository: DrawRepository(database),
+          payoutRepository: PayoutRepository(database),
+        ),
+        2 => MemberListPage(
+          repository: MemberRepository(database),
+          contactGateway: DeviceContactGateway(),
+          database: database,
+        ),
+        _ => LedgerPage(
+          repository: PaymentRepository(database),
+          kittyRepository: KittyRepository(database),
+          enrollmentRepository: EnrollmentRepository(database),
+          initialStatus: _ledgerInitialStatus,
+        ),
+      };
     }
-    if (database == null) {
-      return EmptyFeaturePage(title: _destinations[_selectedIndex].label);
-    }
-    return switch (_selectedIndex) {
-      1 => KittyListPage(
-        database: database,
-        repository: KittyRepository(database),
-        auctionRepository: AuctionRepository(database),
-        drawRepository: DrawRepository(database),
-        payoutRepository: PayoutRepository(database),
-      ),
-      2 => MemberListPage(
-        repository: MemberRepository(database),
-        contactGateway: DeviceContactGateway(),
-        database: database,
-      ),
-      _ => LedgerPage(
-        repository: PaymentRepository(database),
-        kittyRepository: KittyRepository(database),
-        enrollmentRepository: EnrollmentRepository(database),
-        initialStatus: _ledgerInitialStatus,
-      ),
-    };
+    _primaryPageCache[index] = page;
+    return page;
   }
 }
 

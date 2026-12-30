@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'dart:async';
+
 import '../../core/database/app_database.dart';
 import '../../core/domain/ids.dart';
 import '../../core/platform/device_integrations.dart';
@@ -31,6 +33,7 @@ class MemberListPage extends StatefulWidget {
 class _MemberListPageState extends State<MemberListPage> {
   late Future<List<MemberRecord>> _members;
   String _search = '';
+  Timer? _searchTimer;
   bool _sortByName = true;
 
   @override
@@ -41,6 +44,20 @@ class _MemberListPageState extends State<MemberListPage> {
 
   void _reload() {
     _members = widget.repository.getAll();
+  }
+
+  @override
+  void dispose() {
+    _searchTimer?.cancel();
+    super.dispose();
+  }
+
+  void _updateSearch(String value) {
+    _searchTimer?.cancel();
+    _searchTimer = Timer(const Duration(milliseconds: 200), () {
+      if (!mounted) return;
+      setState(() => _search = value.trim());
+    });
   }
 
   Future<void> _openForm([MemberRecord? member]) async {
@@ -183,6 +200,7 @@ class _MemberListPageState extends State<MemberListPage> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
+        heroTag: 'add-member',
         onPressed: () => _openForm(),
         icon: const Icon(Icons.person_add_alt_1),
         label: const Text('Add member'),
@@ -252,8 +270,7 @@ class _MemberListPageState extends State<MemberListPage> {
                           prefixIcon: Icon(Icons.search),
                           border: OutlineInputBorder(),
                         ),
-                        onChanged: (value) =>
-                            setState(() => _search = value.trim()),
+                        onChanged: _updateSearch,
                       ),
                     ),
                     const SizedBox(width: 8),

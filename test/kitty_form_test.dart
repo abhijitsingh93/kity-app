@@ -2,9 +2,45 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kitty_manager/core/database/app_database.dart';
+import 'package:kitty_manager/core/domain/cycle_schedule.dart';
+import 'package:kitty_manager/features/kitties/kitty_model.dart';
+import 'package:kitty_manager/features/kitties/kitty_repository.dart';
 import 'package:kitty_manager/main.dart';
 
 void main() {
+  testWidgets('rapid kitty search applies only the final stable text', (
+    tester,
+  ) async {
+    final database = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(database.close);
+    await KittyRepository(database).save(
+      KittyRecord(
+        id: 'kitty',
+        name: 'Existing kitty',
+        mode: KittyMode.luckyDraw,
+        installmentPaise: 10000,
+        cycleCount: 1,
+        frequency: CycleFrequency.monthly,
+        firstDueDate: DateTime(2026, 1, 1),
+        graceDays: 0,
+        createdAt: DateTime(2025, 12, 1),
+      ),
+    );
+
+    await tester.pumpWidget(KittyManagerApp(database: database));
+    await tester.tap(find.text('Kitties'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('kitty-search')), 'First');
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.enterText(find.byKey(const ValueKey('kitty-search')), 'Final');
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(
+      find.text('No kitties match this search or filter.'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('creates a kitty after validating required fields', (
     tester,
   ) async {

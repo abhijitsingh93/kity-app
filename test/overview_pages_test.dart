@@ -13,6 +13,27 @@ import 'package:kitty_manager/main.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  testWidgets('primary tab state remains when switching pages', (tester) async {
+    final database = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(database.close);
+    await KittyRepository(database).save(_kitty());
+
+    await tester.pumpWidget(KittyManagerApp(database: database));
+    await tester.tap(find.text('Kitties'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('kitty-search')), 'Lucky');
+    await tester.pump(const Duration(milliseconds: 250));
+
+    await tester.tap(find.text('Members'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Kitties'));
+    await tester.pumpAndSettle();
+
+    final editable = tester.widget<EditableText>(find.byType(EditableText));
+    expect(editable.controller.text, 'Lucky');
+    expect(find.text('Lucky group'), findsOneWidget);
+  });
+
   testWidgets('primary list cards expose accessible workflow actions', (
     tester,
   ) async {

@@ -5,15 +5,28 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/database/app_database.dart';
 
-class AuditHistoryPage extends StatelessWidget {
+class AuditHistoryPage extends StatefulWidget {
   const AuditHistoryPage({required this.database, super.key});
 
   final AppDatabase database;
 
+  @override
+  State<AuditHistoryPage> createState() => _AuditHistoryPageState();
+}
+
+class _AuditHistoryPageState extends State<AuditHistoryPage> {
+  late Future<List<AuditEntry>> _entries;
+
+  @override
+  void initState() {
+    super.initState();
+    _entries = _load();
+  }
+
   Future<List<AuditEntry>> _load() async {
-    final rows = await (database.select(database.auditEntries)
-          ..orderBy([(entry) => OrderingTerm.desc(entry.createdAt)]))
-        .get();
+    final rows = await (widget.database.select(
+      widget.database.auditEntries,
+    )..orderBy([(entry) => OrderingTerm.desc(entry.createdAt)])).get();
     return rows;
   }
 
@@ -22,10 +35,12 @@ class AuditHistoryPage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Audit history')),
       body: FutureBuilder<List<AuditEntry>>(
-        future: _load(),
+        future: _entries,
         builder: (context, snapshot) {
           if (snapshot.hasError) {
-            return Center(child: Text('Could not load audit history: ${snapshot.error}'));
+            return Center(
+              child: Text('Could not load audit history: ${snapshot.error}'),
+            );
           }
           if (!snapshot.hasData) {
             return const Center(child: CircularProgressIndicator());
@@ -51,9 +66,8 @@ class AuditHistoryPage extends StatelessWidget {
                         title: Text(entry.action),
                         content: SingleChildScrollView(
                           child: Text(
-                            const JsonEncoder.withIndent('  ').convert(
-                              jsonDecode(entry.payloadJson),
-                            ),
+                            const JsonEncoder.withIndent('  ')
+                                .convert(jsonDecode(entry.payloadJson)),
                           ),
                         ),
                         actions: [

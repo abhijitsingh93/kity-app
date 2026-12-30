@@ -37,9 +37,19 @@ class KittyDetailPage extends StatefulWidget {
 class _KittyDetailPageState extends State<KittyDetailPage> {
   int _reloadToken = 0;
   bool _redeemed = false;
+  late Future<_NextAction?> _nextAction;
+
+  @override
+  void initState() {
+    super.initState();
+    _nextAction = _loadNextAction();
+  }
 
   void _reload() {
-    setState(() => _reloadToken++);
+    setState(() {
+      _reloadToken++;
+      _nextAction = _loadNextAction();
+    });
   }
 
   Future<void> _markRedeemed() async {
@@ -52,6 +62,7 @@ class _KittyDetailPageState extends State<KittyDetailPage> {
       setState(() {
         _redeemed = true;
         _reloadToken++;
+        _nextAction = _loadNextAction();
       });
     }
   }
@@ -261,7 +272,7 @@ class _KittyDetailPageState extends State<KittyDetailPage> {
                 '${Money.fromPaise(kitty.installmentPaise).format()} per slot',
           ),
           FutureBuilder<_NextAction?>(
-            future: _loadNextAction(),
+            future: _nextAction,
             builder: (context, snapshot) {
               if (!snapshot.hasData || snapshot.data == null) {
                 return const SizedBox.shrink();

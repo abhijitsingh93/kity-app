@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'dart:async';
 import 'dart:math';
 
 import '../../core/database/app_database.dart';
@@ -42,6 +43,7 @@ class KittyListPage extends StatefulWidget {
 class _KittyListPageState extends State<KittyListPage> {
   late Future<List<KittyRecord>> _kitties;
   String _search = '';
+  Timer? _searchTimer;
   String _statusFilter = 'all';
   bool _sortByName = true;
 
@@ -53,6 +55,20 @@ class _KittyListPageState extends State<KittyListPage> {
 
   void _reload() {
     _kitties = widget.repository.getAll();
+  }
+
+  @override
+  void dispose() {
+    _searchTimer?.cancel();
+    super.dispose();
+  }
+
+  void _updateSearch(String value) {
+    _searchTimer?.cancel();
+    _searchTimer = Timer(const Duration(milliseconds: 200), () {
+      if (!mounted) return;
+      setState(() => _search = value.trim());
+    });
   }
 
   Future<void> _exportProfile(KittyRecord kitty) async {
@@ -91,6 +107,7 @@ class _KittyListPageState extends State<KittyListPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('Kitties')),
       floatingActionButton: FloatingActionButton.extended(
+        heroTag: 'new-kitty',
         onPressed: () => _openForm(),
         icon: const Icon(Icons.add),
         label: const Text('New kitty'),
@@ -191,7 +208,7 @@ class _KittyListPageState extends State<KittyListPage> {
                     prefixIcon: Icon(Icons.search),
                     border: OutlineInputBorder(),
                   ),
-                  onChanged: (value) => setState(() => _search = value.trim()),
+                  onChanged: _updateSearch,
                 ),
               ),
               Padding(

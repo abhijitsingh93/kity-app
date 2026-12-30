@@ -328,8 +328,6 @@ class _RandomDrawDialog extends StatefulWidget {
 class _RandomDrawDialogState extends State<_RandomDrawDialog>
     with SingleTickerProviderStateMixin {
   late final AnimationController _animation;
-  Timer? _candidateTimer;
-  int _candidateIndex = 0;
   String? _error;
 
   @override
@@ -339,12 +337,6 @@ class _RandomDrawDialogState extends State<_RandomDrawDialog>
       vsync: this,
       duration: const Duration(milliseconds: 700),
     )..repeat();
-    _candidateTimer = Timer.periodic(
-      const Duration(milliseconds: 90),
-      (_) => setState(() {
-        _candidateIndex = (_candidateIndex + 1) % widget.candidates.length;
-      }),
-    );
     _completeDraw();
   }
 
@@ -363,14 +355,12 @@ class _RandomDrawDialogState extends State<_RandomDrawDialog>
 
   @override
   void dispose() {
-    _candidateTimer?.cancel();
     _animation.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final name = widget.candidates[_candidateIndex].name;
     return AlertDialog(
       title: const Text('Lucky draw'),
       content: Column(
@@ -381,7 +371,10 @@ class _RandomDrawDialogState extends State<_RandomDrawDialog>
             child: const Icon(Icons.casino_outlined, size: 56),
           ),
           const SizedBox(height: 16),
-          Text(_error == null ? name : 'Could not complete the draw. $_error'),
+          if (_error == null)
+            _RandomDrawCandidate(candidates: widget.candidates)
+          else
+            Text('Could not complete the draw. $_error'),
         ],
       ),
       actions: [
@@ -392,5 +385,42 @@ class _RandomDrawDialogState extends State<_RandomDrawDialog>
           ),
       ],
     );
+  }
+}
+
+class _RandomDrawCandidate extends StatefulWidget {
+  const _RandomDrawCandidate({required this.candidates});
+
+  final List<DrawMember> candidates;
+
+  @override
+  State<_RandomDrawCandidate> createState() => _RandomDrawCandidateState();
+}
+
+class _RandomDrawCandidateState extends State<_RandomDrawCandidate> {
+  Timer? _timer;
+  int _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(milliseconds: 90), (_) {
+      if (!mounted || widget.candidates.isEmpty) return;
+      setState(() {
+        _index = (_index + 1) % widget.candidates.length;
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.candidates.isEmpty) return const SizedBox.shrink();
+    return Text(widget.candidates[_index].name);
   }
 }

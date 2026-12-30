@@ -1,6 +1,10 @@
 # kitty_manager
 
-A new Flutter project.
+A Kitty Manager app for organizing offline kitty groups, members, installments,
+draws, auctions, payouts, reports, backups, and local security.
+
+For complete setup and feature instructions, see the
+[Kitty Manager User Manual](docs/user-manual.md).
 
 ## Getting Started
 

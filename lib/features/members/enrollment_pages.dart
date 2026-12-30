@@ -364,7 +364,7 @@ class _EnrollmentFormPageState extends State<EnrollmentFormPage> {
   }
 }
 
-class _InstallmentPreview extends StatelessWidget {
+class _InstallmentPreview extends StatefulWidget {
   const _InstallmentPreview({
     required this.database,
     required this.kittyId,
@@ -378,19 +378,45 @@ class _InstallmentPreview extends StatelessWidget {
   final List<MemberRecord> members;
 
   @override
+  State<_InstallmentPreview> createState() => _InstallmentPreviewState();
+}
+
+class _InstallmentPreviewState extends State<_InstallmentPreview> {
+  Future<KittyRecord?>? _kittyFuture;
+  String? _loadedKittyId;
+
+  @override
+  void didUpdateWidget(covariant _InstallmentPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.kittyId != oldWidget.kittyId) {
+      _loadedKittyId = null;
+      _kittyFuture = null;
+    }
+  }
+
+  Future<KittyRecord?> _loadKitty(String id) {
+    if (_loadedKittyId == id && _kittyFuture != null) {
+      return _kittyFuture!;
+    }
+    _loadedKittyId = id;
+    _kittyFuture = KittyRepository(widget.database).findById(id);
+    return _kittyFuture!;
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final id = kittyId;
+    final id = widget.kittyId;
     if (id == null) {
       return const SizedBox.shrink();
     }
     return FutureBuilder<KittyRecord?>(
-      future: KittyRepository(database).findById(id),
+      future: _loadKitty(id),
       builder: (context, snapshot) {
         final kitty = snapshot.data;
         if (kitty == null) {
           return const SizedBox.shrink();
         }
-        final percentages = holders
+        final percentages = widget.holders
             .map((holder) => _parseShareBasisPoints(holder.share.text))
             .toList(growable: false);
         if (percentages.any((share) => share == null || share <= 0)) {
@@ -411,9 +437,9 @@ class _InstallmentPreview extends StatelessWidget {
         final shares = calculateInstallmentShares(
           amountPaise: kitty.installmentPaise,
           holders: [
-            for (var i = 0; i < holders.length; i++)
+            for (var i = 0; i < widget.holders.length; i++)
               SlotHolderInput(
-                memberId: holders[i].memberId ?? 'holder-$i',
+                memberId: widget.holders[i].memberId ?? 'holder-$i',
                 shareBasisPoints: percentages[i]!,
               ),
           ],
@@ -443,7 +469,7 @@ class _InstallmentPreview extends StatelessWidget {
   }
 
   String _holderName(String memberId) {
-    return members
+    return widget.members
             .where((member) => member.id == memberId)
             .map((member) => member.name)
             .firstOrNull ??
