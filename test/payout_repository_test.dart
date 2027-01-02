@@ -213,6 +213,57 @@ void main() {
       16000,
     );
   });
+
+  test('corrects and reverses a payout with audit', () async {
+    final database = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(database.close);
+    await KittyRepository(database).save(_kitty());
+    await MemberRepository(database).save(_member('member-a'));
+    await EnrollmentRepository(database).createSlot(
+      kittyId: 'kitty',
+      slotNumber: 1,
+      holders: const [
+        SlotHolderInput(memberId: 'member-a', shareBasisPoints: 10000),
+      ],
+    );
+    final cycle = (await DrawRepository(database).getCycles('kitty')).first;
+    await DrawRepository(database)
+        .selectManualWinner(cycleId: cycle.cycleId, memberId: 'member-a');
+    final payouts = PayoutRepository(database);
+    final summary = (await payouts.getCycles('kitty')).first;
+    final holder = summary.slotOptions.single.holders.single;
+    await payouts.recordPayout(
+      cycleId: summary.id,
+      slotId: summary.slotOptions.single.id,
+      paidAt: DateTime(2026, 1, 2),
+      paymentMode: PaymentMode.cash,
+      allocationsByHolderId: {holder.id: 10000},
+    );
+
+    await payouts.correctPayout(
+      cycleId: summary.id,
+      slotId: summary.slotOptions.single.id,
+      amountPaise: 9000,
+      paidAt: DateTime(2026, 1, 3),
+      paymentMode: PaymentMode.upi,
+      allocationsByHolderId: {holder.id: 9000},
+      reason: 'Wrong payout total',
+    );
+    expect((await payouts.getCycles('kitty')).first.payout?.amountPaise, 9000);
+
+    await payouts.reversePayout(
+      cycleId: summary.id,
+      reason: 'Payout entered twice',
+    );
+    expect((await payouts.getCycles('kitty')).first.payout, isNull);
+    final audit = await (database.select(
+      database.auditEntries,
+    )..where((entry) => entry.entityType.equals('payout'))).get();
+    expect(
+      audit.map((entry) => entry.action),
+      containsAll(['payout_recorded', 'payout_corrected', 'payout_reversed']),
+    );
+  });
 }
 
 KittyRecord _kitty() {

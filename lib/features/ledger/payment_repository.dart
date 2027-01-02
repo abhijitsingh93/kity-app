@@ -1,7 +1,10 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 
 import '../../core/database/app_database.dart';
 import '../../core/domain/ids.dart';
+import '../corrections/financial_correction.dart';
 
 enum PaymentMode {
   cash('Cash'),
@@ -60,6 +63,13 @@ class PaymentRepository {
   PaymentRepository(this._database);
 
   final AppDatabase _database;
+
+  Future<List<Payment>> getPaymentsForDue(String dueId) {
+    return (_database.select(_database.payments)
+          ..where((payment) => payment.dueId.equals(dueId))
+          ..orderBy([(payment) => OrderingTerm.asc(payment.paidAt)]))
+        .get();
+  }
 
   Future<List<LedgerDueRow>> getDues({
     String? kittyId,
@@ -323,6 +333,165 @@ class PaymentRepository {
             ),
           );
       return paymentId;
+    });
+  }
+
+  FinancialCorrectionPreview previewPaymentCorrection({
+    required Payment payment,
+    required int newAmountPaise,
+    required DateTime newPaidAt,
+    required PaymentMode newMode,
+    String? newReference,
+    String? newNotes,
+  }) {
+    final affected = <String>['payment:${payment.id}', 'due:${payment.dueId}'];
+    return FinancialCorrectionPreview(
+      original: {
+        'amountPaise': payment.amountPaise,
+        'paidAt': DateTime.fromMillisecondsSinceEpoch(
+          payment.paidAt,
+          isUtc: true,
+        ).toIso8601String(),
+        'paymentMode': payment.paymentMode,
+        'reference': payment.reference,
+        'notes': payment.notes,
+      },
+      corrected: {
+        'amountPaise': newAmountPaise,
+        'paidAt': newPaidAt.toUtc().toIso8601String(),
+        'paymentMode': newMode.name,
+        'reference': _optionalText(newReference),
+        'notes': _optionalText(newNotes),
+      },
+      affectedEntities: affected,
+    );
+  }
+
+  Future<void> correctPayment({
+    required String paymentId,
+    required int amountPaise,
+    required DateTime paidAt,
+    required PaymentMode mode,
+    required String reason,
+    String? reference,
+    String? notes,
+  }) async {
+    if (reason.trim().isEmpty) {
+      throw ArgumentError('Enter a reason for the correction.');
+    }
+    if (amountPaise <= 0) {
+      throw ArgumentError('Payment amount must be greater than zero.');
+    }
+
+    await _database.transaction(() async {
+      final payment = await (_database.select(
+        _database.payments,
+      )..where((row) => row.id.equals(paymentId))).getSingleOrNull();
+      if (payment == null) {
+        throw ArgumentError('Payment not found.');
+      }
+      final due = await (_database.select(
+        _database.installmentDues,
+      )..where((row) => row.id.equals(payment.dueId))).getSingleOrNull();
+      if (due == null) {
+        throw StateError('The payment due no longer exists.');
+      }
+      final otherPayments =
+          await (_database.select(_database.payments)..where(
+                (row) => Expression.and([
+                  row.dueId.equals(payment.dueId),
+                  row.id.equals(payment.id).not(),
+                ]),
+              ))
+              .get();
+      final otherPaid = otherPayments.fold<int>(
+        0,
+        (total, row) => total + row.amountPaise,
+      );
+      final netDue = due.amountPaise - due.dividendCreditPaise;
+      if (otherPaid + amountPaise > netDue) {
+        throw ArgumentError(
+          'The corrected payment would exceed the due balance.',
+        );
+      }
+
+      final preview = previewPaymentCorrection(
+        payment: payment,
+        newAmountPaise: amountPaise,
+        newPaidAt: paidAt,
+        newMode: mode,
+        newReference: reference,
+        newNotes: notes,
+      );
+      await (_database.update(
+        _database.payments,
+      )..where((row) => row.id.equals(paymentId))).write(
+        PaymentsCompanion(
+          amountPaise: Value(amountPaise),
+          paidAt: Value(paidAt.toUtc().millisecondsSinceEpoch),
+          paymentMode: Value(mode.name),
+          reference: Value(_optionalText(reference)),
+          notes: Value(_optionalText(notes)),
+        ),
+      );
+      await _database
+          .into(_database.auditEntries)
+          .insert(
+            AuditEntriesCompanion.insert(
+              id: generateId(),
+              entityType: 'payment',
+              entityId: paymentId,
+              action: 'payment_corrected',
+              payloadJson: jsonEncode(preview.toAuditPayload(reason: reason)),
+              createdAt: DateTime.now().toUtc().millisecondsSinceEpoch,
+            ),
+          );
+    });
+  }
+
+  Future<void> reversePayment({
+    required String paymentId,
+    required String reason,
+  }) async {
+    if (reason.trim().isEmpty) {
+      throw ArgumentError('Enter a reason for the reversal.');
+    }
+    await _database.transaction(() async {
+      final payment = await (_database.select(
+        _database.payments,
+      )..where((row) => row.id.equals(paymentId))).getSingleOrNull();
+      if (payment == null) {
+        throw ArgumentError('Payment not found.');
+      }
+      await (_database.delete(
+        _database.payments,
+      )..where((row) => row.id.equals(paymentId))).go();
+      await _database
+          .into(_database.auditEntries)
+          .insert(
+            AuditEntriesCompanion.insert(
+              id: generateId(),
+              entityType: 'payment',
+              entityId: paymentId,
+              action: 'payment_reversed',
+              payloadJson: jsonEncode({
+                'reason': reason,
+                'before': {
+                  'paymentId': payment.id,
+                  'dueId': payment.dueId,
+                  'amountPaise': payment.amountPaise,
+                  'paymentMode': payment.paymentMode,
+                },
+                'after': {'amountPaise': 0, 'status': 'reversed'},
+                'affectedEntities': [
+                  'payment:${payment.id}',
+                  'due:${payment.dueId}',
+                ],
+                'recordedAt': DateTime.now().toUtc().toIso8601String(),
+              }),
+              createdAt: DateTime.now().toUtc().millisecondsSinceEpoch,
+            ),
+          );
     });
   }
 

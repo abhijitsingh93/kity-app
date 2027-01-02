@@ -2,9 +2,7 @@ import 'package:excel/excel.dart' show Excel;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_contacts/flutter_contacts.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:local_auth/local_auth.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 
@@ -89,58 +87,6 @@ Future<List<Contact>> _loadDeviceContacts() {
   );
 }
 
-class LocalBiometricGateway {
-  LocalBiometricGateway({
-    LocalAuthentication? authentication,
-    this.supportsBiometrics,
-    this.authenticateOverride,
-  }) : _authentication = authentication ?? LocalAuthentication();
-
-  final LocalAuthentication _authentication;
-  final Future<bool> Function()? supportsBiometrics;
-  final Future<bool> Function(String reason)? authenticateOverride;
-
-  Future<bool> canAuthenticate() {
-    return supportsBiometrics?.call() ?? _authentication.canCheckBiometrics;
-  }
-
-  Future<bool> authenticate(String reason) {
-    final override = authenticateOverride;
-    if (override != null) {
-      return override(reason);
-    }
-    return _authentication.authenticate(
-      localizedReason: reason,
-      biometricOnly: true,
-    );
-  }
-}
-
-abstract interface class SecretStore {
-  Future<String?> read(String key);
-
-  Future<void> write(String key, String value);
-
-  Future<void> delete(String key);
-}
-
-class DeviceSecretStore implements SecretStore {
-  DeviceSecretStore({FlutterSecureStorage? storage})
-    : _storage = storage ?? const FlutterSecureStorage();
-
-  final FlutterSecureStorage _storage;
-
-  @override
-  Future<String?> read(String key) => _storage.read(key: key);
-
-  @override
-  Future<void> write(String key, String value) =>
-      _storage.write(key: key, value: value);
-
-  @override
-  Future<void> delete(String key) => _storage.delete(key: key);
-}
-
 class DeviceFileGateway {
   Future<Uri?> save({
     required String fileName,
@@ -170,6 +116,7 @@ class DeviceShareGateway {
       ShareParams(
         text: text,
         files: [XFile.fromData(bytes, name: fileName, mimeType: mimeType)],
+        fileNameOverrides: [fileName],
       ),
     );
   }

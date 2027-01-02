@@ -302,6 +302,50 @@ void main() {
       expect(await database.select(database.auditEntries).get(), hasLength(1));
     },
   );
+
+  test('corrects auction settlement and recalculates the cycle', () async {
+    final database = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(database.close);
+    final kitty = _auctionKitty();
+    await KittyRepository(database).save(kitty);
+    await _saveMembers(database, ['member-a', 'member-b']);
+    await EnrollmentRepository(database).createSlot(
+      kittyId: kitty.id,
+      slotNumber: 1,
+      holders: const [
+        SlotHolderInput(memberId: 'member-a', shareBasisPoints: 10000),
+      ],
+    );
+    await EnrollmentRepository(database).createSlot(
+      kittyId: kitty.id,
+      slotNumber: 2,
+      holders: const [
+        SlotHolderInput(memberId: 'member-b', shareBasisPoints: 10000),
+      ],
+    );
+    final repository = AuctionRepository(database);
+    final cycle = (await repository.getCycles(kitty.id)).first;
+    await repository.settleCycle(cycleId: cycle.id, discountPaise: 2001);
+
+    await repository.correctSettlement(
+      cycleId: cycle.id,
+      discountPaise: 3001,
+      reason: 'Wrong winning discount',
+    );
+    final correctedCycle = await (database.select(
+      database.kittyCycles,
+    )..where((row) => row.id.equals(cycle.id))).getSingle();
+    expect(correctedCycle.bidDiscountPaise, 3001);
+    expect(correctedCycle.commissionPaise, 2000);
+    expect(correctedCycle.payoutPaise, 14999);
+    final audit = await (database.select(
+      database.auditEntries,
+    )..where((entry) => entry.entityType.equals('auction'))).get();
+    expect(audit.map((entry) => entry.action), [
+      'auction_settled',
+      'auction_settlement_corrected',
+    ]);
+  });
 }
 
 Future<void> _saveMembers(AppDatabase database, List<String> ids) async {

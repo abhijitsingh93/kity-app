@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/domain/money.dart';
 import '../kitties/kitty_model.dart';
+import '../corrections/financial_correction_dialog.dart';
+import '../../core/ui/semantic_colors.dart';
 import 'auction_repository.dart';
 
 class AuctionCyclesPage extends StatefulWidget {
@@ -45,6 +47,29 @@ class _AuctionCyclesPageState extends State<AuctionCyclesPage> {
       ),
     );
     if (settlement != null && mounted) _reload();
+  }
+
+  Future<void> _correct(AuctionCycle cycle) async {
+    final discount = await showDialog<int>(
+      context: context,
+      builder: (context) => const _AuctionCorrectionValueDialog(),
+    );
+    if (discount == null || !mounted) return;
+    final preview = await widget.repository.previewSettlementCorrection(
+      cycleId: cycle.id,
+    );
+    if (!mounted) return;
+    await showFinancialCorrectionDialog(
+      context: context,
+      title: 'Correct auction settlement',
+      preview: preview,
+      confirm: (reason) => widget.repository.correctSettlement(
+        cycleId: cycle.id,
+        discountPaise: discount,
+        reason: reason,
+      ),
+    );
+    if (mounted) _reload();
   }
 
   @override
@@ -105,6 +130,15 @@ class _AuctionCyclesPageState extends State<AuctionCyclesPage> {
               'Pot ${Money.fromPaise(cycle.totalPotPaise).format()} · '
               '${cycle.activeSlotCount} active slots',
             ),
+            const SizedBox(height: 6),
+            SemanticStatusChip(
+              status: calculation == null
+                  ? SemanticStatus.pending
+                  : SemanticStatus.completed,
+              label: calculation == null
+                  ? 'Awaiting bid'
+                  : 'Settlement recorded',
+            ),
             if (calculation != null) ...[
               const SizedBox(height: 8),
               Text(
@@ -125,6 +159,14 @@ class _AuctionCyclesPageState extends State<AuctionCyclesPage> {
                 'Total dividends '
                 '${Money.fromPaise(calculation.totalDividendsPaise).format()}',
               ),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerRight,
+                child: OutlinedButton(
+                  onPressed: () => _correct(cycle),
+                  child: const Text('Correct settlement'),
+                ),
+              ),
             ] else ...[
               const SizedBox(height: 8),
               Align(
@@ -140,6 +182,53 @@ class _AuctionCyclesPageState extends State<AuctionCyclesPage> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _AuctionCorrectionValueDialog extends StatefulWidget {
+  const _AuctionCorrectionValueDialog();
+
+  @override
+  State<_AuctionCorrectionValueDialog> createState() =>
+      _AuctionCorrectionValueDialogState();
+}
+
+class _AuctionCorrectionValueDialogState
+    extends State<_AuctionCorrectionValueDialog> {
+  final _discountController = TextEditingController();
+
+  @override
+  void dispose() {
+    _discountController.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final discount = Money.parseRupees(_discountController.text);
+    if (discount == null) return;
+    Navigator.pop(context, discount);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Correct auction bid discount'),
+      content: TextField(
+        controller: _discountController,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        decoration: const InputDecoration(
+          labelText: 'Corrected discount',
+          border: OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('Preview')),
+      ],
     );
   }
 }

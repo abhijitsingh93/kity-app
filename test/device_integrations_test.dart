@@ -19,21 +19,4 @@ void main() {
     expect(result.contacts, isEmpty);
     expect(contactsRead, isFalse);
   });
-
-  test(
-    'unavailable biometrics do not start an authentication prompt',
-    () async {
-      var promptStarted = false;
-      final gateway = LocalBiometricGateway(
-        supportsBiometrics: () async => false,
-        authenticateOverride: (_) async {
-          promptStarted = true;
-          return true;
-        },
-      );
-
-      expect(await gateway.canAuthenticate(), isFalse);
-      expect(promptStarted, isFalse);
-    },
-  );
 }

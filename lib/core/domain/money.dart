@@ -17,6 +17,15 @@ final class Money {
     return rupees * 100 + paise;
   }
 
+  static String formatForInput(int paise) {
+    final absolutePaise = paise.abs();
+    final rupees = absolutePaise ~/ 100;
+    final fraction = absolutePaise % 100;
+    final sign = paise < 0 ? '-' : '';
+    if (fraction == 0) return '$sign$rupees';
+    return '$sign$rupees.${fraction.toString().padLeft(2, '0')}';
+  }
+
   String format({String symbol = '₹'}) {
     final absolutePaise = paise.abs();
     final rupees = absolutePaise ~/ 100;

@@ -5,6 +5,7 @@ import 'package:drift/drift.dart';
 import '../../core/database/app_database.dart';
 import '../../core/domain/ids.dart';
 import '../kitties/kitty_model.dart';
+import '../corrections/financial_correction.dart';
 import 'auction_calculator.dart';
 
 class AuctionCycle {
@@ -210,6 +211,205 @@ class AuctionRepository {
           'payoutPaise': calculation.payoutPaise,
           'dividendsPaise': calculation.dividendsPaise,
           'disposition': disposition.name,
+        },
+      );
+      return AuctionSettlement(
+        cycleId: cycle.id,
+        cycleNumber: cycle.cycleNumber,
+        calculation: calculation,
+        disposition: disposition,
+      );
+    });
+  }
+
+  Future<FinancialCorrectionPreview> previewSettlementCorrection({
+    required String cycleId,
+  }) async {
+    final cycle = await (_database.select(
+      _database.kittyCycles,
+    )..where((row) => row.id.equals(cycleId))).getSingleOrNull();
+    if (cycle == null) throw ArgumentError('Auction cycle not found.');
+    if (cycle.bidDiscountPaise == null) {
+      throw StateError('This auction cycle has not been settled.');
+    }
+    final payout = await (_database.select(
+      _database.payouts,
+    )..where((row) => row.cycleId.equals(cycleId))).getSingleOrNull();
+    final preview = FinancialCorrectionPreview(
+      original: {
+        'bidDiscountPaise': cycle.bidDiscountPaise,
+        'commissionPaise': cycle.commissionPaise,
+        'payoutPaise': cycle.payoutPaise,
+      },
+      corrected: const {},
+      affectedEntities: ['cycle:${cycle.id}', 'auction:${cycle.id}'],
+    );
+    if (payout != null) {
+      return FinancialCorrectionPreview(
+        original: preview.original,
+        corrected: preview.corrected,
+        affectedEntities: preview.affectedEntities,
+        blockedReason: 'This auction has a disbursed payout. Correct or reverse the payout before changing the settlement.',
+      );
+    }
+    return preview;
+  }
+
+  Future<AuctionSettlement> correctSettlement({
+    required String cycleId,
+    required int discountPaise,
+    required String reason,
+    DividendDisposition? dispositionOverride,
+  }) {
+    if (reason.trim().isEmpty) {
+      throw ArgumentError('Enter a reason for the correction.');
+    }
+    return _database.transaction(() async {
+      final preview = await previewSettlementCorrection(cycleId: cycleId);
+      if (preview.isBlocked) {
+        throw StateError(
+          preview.blockedReason ?? 'This correction is blocked.',
+        );
+      }
+      final cycle = await (_database.select(
+        _database.kittyCycles,
+      )..where((row) => row.id.equals(cycleId))).getSingleOrNull();
+      if (cycle == null) throw ArgumentError('Auction cycle not found.');
+      final kitty = await _auctionKitty(cycle.kittyId);
+      final payout = await (_database.select(
+        _database.payouts,
+      )..where((row) => row.cycleId.equals(cycleId))).getSingleOrNull();
+      if (payout != null) {
+        throw StateError(
+          'This auction cannot be corrected after payout disbursement.',
+        );
+      }
+      final slots =
+          await (_database.select(_database.kittySlots)..where(
+                (slot) => Expression.and([
+                  slot.kittyId.equals(kitty.id),
+                  slot.isActive.equals(true),
+                ]),
+              ))
+              .get();
+      if (slots.isEmpty) {
+        throw StateError('Enroll at least one active slot before correction.');
+      }
+      final slotIds = slots.map((slot) => slot.id).toSet();
+      final holders = await (_database.select(
+        _database.slotHolders,
+      )..where((holder) => holder.slotId.isIn(slotIds.toList()))).get();
+      final basis = _dividendBasis(kitty);
+      final recipientIds = basis == DividendBasis.members
+          ? holders.map((holder) => holder.memberId).toSet().toList()
+          : slots.map((slot) => slot.id).toList();
+      final calculation = calculateAuctionSettlement(
+        installmentPaise: kitty.installmentPaise,
+        activeSlotCount: slots.length,
+        discountPaise: discountPaise,
+        commissionBasisPoints: kitty.commissionBasisPoints ?? 0,
+        dividendBasis: basis,
+        recipientIds: recipientIds,
+      );
+      final disposition =
+          dispositionOverride ?? await _settledDisposition(cycleId);
+
+      final oldEntries = await (_database.select(
+        _database.dividendEntries,
+      )..where((row) => row.cycleId.equals(cycleId))).get();
+      for (final entry in oldEntries) {
+        final dueId = entry.dueId;
+        if (dueId != null) {
+          final due = await (_database.select(
+            _database.installmentDues,
+          )..where((row) => row.id.equals(dueId))).getSingleOrNull();
+          if (due != null) {
+            final restored = due.dividendCreditPaise - entry.amountPaise;
+            await (_database.update(
+              _database.installmentDues,
+            )..where((row) => row.id.equals(due.id))).write(
+              InstallmentDuesCompanion(
+                dividendCreditPaise: Value(restored < 0 ? 0 : restored),
+              ),
+            );
+          }
+        }
+      }
+      await (_database.delete(
+        _database.dividendEntries,
+      )..where((row) => row.cycleId.equals(cycleId))).go();
+
+      final nextCycle = disposition == DividendDisposition.nextInstallment
+          ? await _nextCycle(cycle)
+          : null;
+      if (disposition == DividendDisposition.nextInstallment &&
+          nextCycle == null) {
+        throw StateError(
+          'There is no next installment to credit. Choose separate distribution.',
+        );
+      }
+      final credits = nextCycle == null
+          ? const <_DividendCredit>[]
+          : await _allocateCredits(
+              basis: basis,
+              dividends: calculation.dividendsPaise,
+              holders: holders,
+              nextCycle: nextCycle,
+            );
+
+      await (_database.update(
+        _database.kittyCycles,
+      )..where((row) => row.id.equals(cycleId))).write(
+        KittyCyclesCompanion(
+          bidDiscountPaise: Value(discountPaise),
+          commissionPaise: Value(calculation.commissionPaise),
+          payoutPaise: Value(calculation.payoutPaise),
+        ),
+      );
+      if (disposition == DividendDisposition.separateDistribution) {
+        for (final entry in calculation.dividendsPaise.entries) {
+          if (entry.value == 0) continue;
+          await _insertDividend(
+            cycleId: cycleId,
+            recipientType: basis == DividendBasis.members ? 'member' : 'slot',
+            recipientId: entry.key,
+            amountPaise: entry.value,
+            disposition: disposition,
+          );
+        }
+      } else {
+        for (final credit in credits) {
+          if (credit.amountPaise == 0) continue;
+          await (_database.update(
+            _database.installmentDues,
+          )..where((due) => due.id.equals(credit.due.id))).write(
+            InstallmentDuesCompanion(
+              dividendCreditPaise: Value(
+                credit.due.dividendCreditPaise + credit.amountPaise,
+              ),
+            ),
+          );
+          await _insertDividend(
+            cycleId: cycleId,
+            recipientType: basis == DividendBasis.members ? 'member' : 'slot',
+            recipientId: credit.recipientId,
+            amountPaise: credit.amountPaise,
+            disposition: disposition,
+            dueId: credit.due.id,
+          );
+        }
+      }
+      await _writeAudit(
+        cycleId: cycleId,
+        action: 'auction_settlement_corrected',
+        before: preview.original,
+        after: {
+          'bidDiscountPaise': discountPaise,
+          'commissionPaise': calculation.commissionPaise,
+          'payoutPaise': calculation.payoutPaise,
+          'dividendsPaise': calculation.dividendsPaise,
+          'disposition': disposition.name,
+          'reason': reason,
         },
       );
       return AuctionSettlement(
@@ -527,6 +727,7 @@ class AuctionRepository {
     required String cycleId,
     required Map<String, Object?> before,
     required Map<String, Object?> after,
+    String action = 'auction_settled',
   }) {
     return _database
         .into(_database.auditEntries)
@@ -535,7 +736,7 @@ class AuctionRepository {
             id: generateId(),
             entityType: 'auction',
             entityId: cycleId,
-            action: 'auction_settled',
+            action: action,
             payloadJson: jsonEncode({
               'before': before,
               'after': after,

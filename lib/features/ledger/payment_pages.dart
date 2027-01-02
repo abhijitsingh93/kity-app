@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/database/app_database.dart';
 import '../../core/domain/money.dart';
+import '../../core/ui/semantic_colors.dart';
 import '../kitties/kitty_model.dart';
 import '../kitties/kitty_repository.dart';
 import '../members/enrollment_repository.dart';
@@ -79,6 +81,47 @@ class _LedgerPageState extends State<LedgerPage> {
         _dues = _loadDues();
       });
     }
+  }
+
+  Future<void> _managePayments(LedgerDueRow due) async {
+    final payments = await widget.repository.getPaymentsForDue(due.due.id);
+    if (!mounted) return;
+    if (payments.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No payments are available to correct.')),
+      );
+      return;
+    }
+    final selected = await showDialog<Payment>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Select payment to correct'),
+        children: [
+          for (final payment in payments)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, payment),
+              child: Text(
+                '${Money.fromPaise(payment.amountPaise).format()} · '
+                '${PaymentMode.values.singleWhere((mode) => mode.name == payment.paymentMode).label}',
+              ),
+            ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (selected == null || !mounted) return;
+    await showDialog<bool>(
+      context: context,
+      builder: (context) => _PaymentCorrectionDialog(
+        repository: widget.repository,
+        due: due,
+        payment: selected,
+      ),
+    );
+    if (mounted) setState(() => _dues = _loadDues());
   }
 
   void _selectKitty(String? kittyId) {
@@ -359,23 +402,232 @@ class _LedgerPageState extends State<LedgerPage> {
               ),
             Align(
               alignment: Alignment.centerRight,
-              child: Chip(label: Text(row.status.label)),
+              child: SemanticStatusChip(
+                status: switch (row.status) {
+                  DueStatus.paid => SemanticStatus.completed,
+                  DueStatus.partial => SemanticStatus.pending,
+                  DueStatus.overdue => SemanticStatus.blocked,
+                  DueStatus.pending => SemanticStatus.pending,
+                },
+                label: row.status.label,
+              ),
             ),
             if (fullyPaid)
-              const SizedBox.shrink()
-            else
               Align(
                 alignment: Alignment.centerRight,
-                child: FilledButton.tonal(
-                  onPressed: () => _recordPayment(row),
-                  child: Text(
-                    'Record payment · ${Money.fromPaise(outstanding).format()} due',
-                  ),
+                child: OutlinedButton(
+                  onPressed: () => _managePayments(row),
+                  child: const Text('Correct payment'),
                 ),
+              )
+            else
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                children: [
+                  if (row.amountPaidPaise > 0)
+                    OutlinedButton(
+                      onPressed: () => _managePayments(row),
+                      child: const Text('Correct payment'),
+                    ),
+                  FilledButton.tonal(
+                    onPressed: () => _recordPayment(row),
+                    child: Text(
+                      'Record payment · ${Money.fromPaise(outstanding).format()} due',
+                    ),
+                  ),
+                ],
               ),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _PaymentCorrectionDialog extends StatefulWidget {
+  const _PaymentCorrectionDialog({
+    required this.repository,
+    required this.due,
+    required this.payment,
+  });
+
+  final PaymentRepository repository;
+  final LedgerDueRow due;
+  final Payment payment;
+
+  @override
+  State<_PaymentCorrectionDialog> createState() =>
+      _PaymentCorrectionDialogState();
+}
+
+class _PaymentCorrectionDialogState extends State<_PaymentCorrectionDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _amountController = TextEditingController();
+  final _reasonController = TextEditingController();
+  final _referenceController = TextEditingController();
+  late PaymentMode _mode;
+  late DateTime _paidAt;
+  bool _saving = false;
+  bool _reverse = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _amountController.text = Money.formatForInput(widget.payment.amountPaise);
+    _referenceController.text = widget.payment.reference ?? '';
+    _mode = PaymentMode.values.singleWhere(
+      (mode) => mode.name == widget.payment.paymentMode,
+      orElse: () => PaymentMode.cash,
+    );
+    _paidAt = DateTime.fromMillisecondsSinceEpoch(widget.payment.paidAt);
+  }
+
+  @override
+  void dispose() {
+    _amountController.dispose();
+    _reasonController.dispose();
+    _referenceController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _chooseDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _paidAt,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (picked != null) setState(() => _paidAt = picked);
+  }
+
+  Future<void> _save() async {
+    if (_reasonController.text.trim().isEmpty) return;
+    if (!_reverse && !_formKey.currentState!.validate()) return;
+    final amount = Money.parseRupees(_amountController.text);
+    if (!_reverse && amount == null) return;
+    setState(() => _saving = true);
+    try {
+      if (_reverse) {
+        await widget.repository.reversePayment(
+          paymentId: widget.payment.id,
+          reason: _reasonController.text.trim(),
+        );
+      } else {
+        final preview = widget.repository.previewPaymentCorrection(
+          payment: widget.payment,
+          newAmountPaise: amount!,
+          newPaidAt: _paidAt,
+          newMode: _mode,
+          newReference: _referenceController.text,
+        );
+        if (preview.isBlocked) {
+          throw StateError(
+            preview.blockedReason ?? 'This correction is blocked.',
+          );
+        }
+        await widget.repository.correctPayment(
+          paymentId: widget.payment.id,
+          amountPaise: amount,
+          paidAt: _paidAt,
+          mode: _mode,
+          reason: _reasonController.text.trim(),
+          reference: _referenceController.text,
+        );
+      }
+      if (mounted) Navigator.pop(context, true);
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() => _saving = false);
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(_reverse ? 'Reverse payment' : 'Correct payment'),
+      content: SingleChildScrollView(
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!_reverse) ...[
+                TextFormField(
+                  controller: _amountController,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: 'Corrected amount',
+                    border: OutlineInputBorder(),
+                  ),
+                  validator: (value) => Money.parseRupees(value ?? '') == null
+                      ? 'Enter a valid amount.'
+                      : null,
+                ),
+                const SizedBox(height: 10),
+                TextButton.icon(
+                  onPressed: _chooseDate,
+                  icon: const Icon(Icons.calendar_today_outlined),
+                  label: Text(
+                    'Payment date ${MaterialLocalizations.of(context).formatMediumDate(_paidAt)}',
+                  ),
+                ),
+                DropdownButtonFormField<PaymentMode>(
+                  initialValue: _mode,
+                  decoration: const InputDecoration(
+                    labelText: 'Payment mode',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: [
+                    for (final mode in PaymentMode.values)
+                      DropdownMenuItem(value: mode, child: Text(mode.label)),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) setState(() => _mode = value);
+                  },
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: _referenceController,
+                  decoration: const InputDecoration(
+                    labelText: 'Reference',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: _reverse,
+                title: const Text('Reverse this payment'),
+                onChanged: (value) => setState(() => _reverse = value == true),
+              ),
+              TextFormField(
+                controller: _reasonController,
+                decoration: const InputDecoration(
+                  labelText: 'Correction reason',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.pop(context, false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _save,
+          child: Text(_saving ? 'Saving...' : 'Confirm'),
+        ),
+      ],
     );
   }
 }

@@ -84,7 +84,36 @@ void main() {
     expect(await database.select(database.payouts).get(), hasLength(1));
   });
 
-  testWidgets('PIN and backup settings remain reachable', (tester) async {
+  testWidgets('payout correction preview requires reason and reverses', (
+    tester,
+  ) async {
+    final database = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(database.close);
+    final kitty = await _createPayoutFixture(database);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PayoutCyclesPage(
+          kitty: kitty,
+          repository: PayoutRepository(database),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Record payout'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save payout'));
+    await tester.pumpAndSettle();
+    expect(await database.select(database.payouts).get(), hasLength(1));
+
+    await tester.tap(find.text('Reverse payout'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm correction'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enter a reason for this correction.'), findsOneWidget);
+  });
+
+  testWidgets('Backup settings remain reachable', (tester) async {
     final database = AppDatabase.forTesting(NativeDatabase.memory());
     addTearDown(database.close);
 
@@ -93,7 +122,6 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('App lock'), findsOneWidget);
     expect(find.text('Encrypted backup'), findsOneWidget);
   });
 }

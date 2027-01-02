@@ -19,6 +19,9 @@ import '../members/enrollment_pages.dart';
 import '../members/member_history_page.dart';
 import '../members/member_model.dart';
 import '../members/member_reliability_repository.dart';
+import '../corrections/financial_correction_dialog.dart';
+import '../backup/financial_report_service.dart';
+import '../../core/ui/semantic_colors.dart';
 
 class KittyDetailPage extends StatefulWidget {
   const KittyDetailPage({
@@ -139,6 +142,89 @@ class _KittyDetailPageState extends State<KittyDetailPage> {
     if (saved == true && mounted) {
       _reload();
     }
+  }
+
+  Future<void> _correctCycle(KittyCycle cycle) async {
+    final amountController = TextEditingController(
+      text: Money.formatForInput(widget.kitty.installmentPaise),
+    );
+    var dueAt = DateTime.fromMillisecondsSinceEpoch(cycle.dueAt);
+    final amount = await showDialog<int>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text('Correct cycle ${cycle.cycleNumber}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: amountController,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'Corrected installment amount',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextButton.icon(
+                onPressed: () async {
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: dueAt,
+                    firstDate: DateTime(2000),
+                    lastDate: DateTime(2100),
+                  );
+                  if (picked != null) {
+                    setDialogState(() => dueAt = picked);
+                  }
+                },
+                icon: const Icon(Icons.calendar_today_outlined),
+                label: Text(
+                  'Due date ${MaterialLocalizations.of(context).formatMediumDate(dueAt)}',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final paise = Money.parseRupees(amountController.text);
+                if (paise != null) Navigator.pop(context, paise);
+              },
+              child: const Text('Preview'),
+            ),
+          ],
+        ),
+      ),
+    );
+    amountController.dispose();
+    if (amount == null || !mounted) return;
+
+    final repository = KittyRepository(widget.database);
+    final preview = await repository.previewCycleCorrection(
+      cycleId: cycle.id,
+      amountPaise: amount,
+      dueAt: dueAt,
+    );
+    if (!mounted) return;
+    await showFinancialCorrectionDialog(
+      context: context,
+      title: 'Confirm cycle correction',
+      preview: preview,
+      confirm: (reason) => repository.correctCycle(
+        cycleId: cycle.id,
+        amountPaise: amount,
+        dueAt: dueAt,
+        reason: reason,
+      ),
+    );
+    if (mounted) _reload();
   }
 
   Future<_NextAction?> _loadNextAction() async {
@@ -379,6 +465,11 @@ class _KittyDetailPageState extends State<KittyDetailPage> {
                     'Payout ${_statusLabel(cycle.payoutStatus)}',
                 ].join(' · '),
               ),
+              trailing: IconButton(
+                tooltip: 'Correct cycle',
+                onPressed: () => _correctCycle(cycle),
+                icon: const Icon(Icons.edit_calendar_outlined),
+              ),
             ),
           ),
           if (kitty.mode == KittyMode.retailGold &&
@@ -512,9 +603,35 @@ class MemberDetailPage extends StatefulWidget {
 
 class _MemberDetailPageState extends State<MemberDetailPage> {
   int _reloadToken = 0;
+  late Future<List<MemberKittySlotDetails>> _associations;
+  Future<SelectedKittyMemberSummary>? _summary;
+  String? _selectedKittyId;
+
+  @override
+  void initState() {
+    super.initState();
+    _reloadAssociations();
+  }
+
+  void _reloadAssociations() {
+    _associations = EnrollmentRepository(widget.database)
+        .getSlotHoldersForMember(widget.member.id);
+  }
 
   void _reload() {
-    setState(() => _reloadToken++);
+    setState(() {
+      _reloadToken++;
+      _reloadAssociations();
+      if (_selectedKittyId != null) {
+        _loadSummary(_selectedKittyId!);
+      }
+    });
+  }
+
+  void _loadSummary(String kittyId) {
+    _selectedKittyId = kittyId;
+    _summary = FinancialReportService(widget.database)
+        .createMemberKittySummary(memberId: widget.member.id, kittyId: kittyId);
   }
 
   Future<KittyRecord?> _findKitty(String kittyId) async {
@@ -633,6 +750,94 @@ class _MemberDetailPageState extends State<MemberDetailPage> {
                 ? 'UPI · ${member.upiId}'
                 : 'Member activity across kitties',
           ),
+          FutureBuilder<List<MemberKittySlotDetails>>(
+            future: _associations,
+            builder: (context, snapshot) {
+              if (snapshot.hasError) {
+                return const SizedBox.shrink();
+              }
+              if (!snapshot.hasData) {
+                return const LinearProgressIndicator();
+              }
+              final associationsByKitty = <String, MemberKittySlotDetails>{};
+              for (final association in snapshot.data!) {
+                associationsByKitty.putIfAbsent(
+                  association.kittyId,
+                  () => association,
+                );
+              }
+              if (associationsByKitty.isEmpty) {
+                return const SizedBox.shrink();
+              }
+              if (_selectedKittyId == null ||
+                  !associationsByKitty.containsKey(_selectedKittyId)) {
+                final firstId = associationsByKitty.keys.first;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!mounted) return;
+                  setState(() => _loadSummary(firstId));
+                });
+              }
+              final associations = associationsByKitty.values.toList()
+                ..sort(
+                  (left, right) => left.kittyName.toLowerCase().compareTo(
+                    right.kittyName.toLowerCase(),
+                  ),
+                );
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  DropdownButtonFormField<String>(
+                    initialValue:
+                        _selectedKittyId != null &&
+                            associationsByKitty.containsKey(_selectedKittyId)
+                        ? _selectedKittyId
+                        : associations.first.kittyId,
+                    decoration: const InputDecoration(
+                      labelText: 'Selected kitty financial summary',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: [
+                      for (final association in associations)
+                        DropdownMenuItem(
+                          value: association.kittyId,
+                          child: Text(association.kittyName),
+                        ),
+                    ],
+                    onChanged: (value) {
+                      if (value == null) return;
+                      setState(() => _loadSummary(value));
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  FutureBuilder<SelectedKittyMemberSummary>(
+                    future: _summary,
+                    builder: (context, summarySnapshot) {
+                      if (!snapshot.hasData && !summarySnapshot.hasData) {
+                        return const SizedBox(
+                          height: 96,
+                          child: Center(child: CircularProgressIndicator()),
+                        );
+                      }
+                      if (summarySnapshot.hasError) {
+                        return const Card(
+                          child: Padding(
+                            padding: EdgeInsets.all(16),
+                            child: Text('Could not load this kitty summary.'),
+                          ),
+                        );
+                      }
+                      if (!summarySnapshot.hasData) {
+                        return const SizedBox.shrink();
+                      }
+                      return _MemberKittySummaryCard(
+                        summary: summarySnapshot.data!,
+                      );
+                    },
+                  ),
+                ],
+              );
+            },
+          ),
           _OverviewSection<MemberKittySlotDetails>(
             title: 'Kitties and slots',
             reloadToken: _reloadToken,
@@ -744,6 +949,159 @@ class _MemberDetailPageState extends State<MemberDetailPage> {
                       .formatMediumDate(record.createdAt),
                 ].join(' · '),
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MemberKittySummaryCard extends StatelessWidget {
+  const _MemberKittySummaryCard({required this.summary});
+
+  final SelectedKittyMemberSummary summary;
+
+  @override
+  Widget build(BuildContext context) {
+    final balanceStatus = summary.overpaidPaise > 0
+        ? SemanticStatus.pending
+        : summary.outstandingPaise == 0
+        ? SemanticStatus.completed
+        : SemanticStatus.pending;
+    final balanceLabel = summary.overpaidPaise > 0
+        ? 'Overpaid'
+        : summary.outstandingPaise == 0
+        ? 'All paid'
+        : 'Outstanding';
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Financial summary',
+              style: Theme.of(context).textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '${summary.kittyName} · ${summary.hasActivity ? 'Selected kitty activity' : 'No financial activity yet'}',
+            ),
+            const SizedBox(height: 12),
+            SemanticStatusChip(status: balanceStatus, label: balanceLabel),
+            const SizedBox(height: 12),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final tiles = <Widget>[
+                  _SummaryTile(
+                    icon: Icons.account_balance_wallet_outlined,
+                    label: 'Net payable',
+                    value: Money.fromPaise(summary.netPayablePaise).format(),
+                  ),
+                  _SummaryTile(
+                    icon: Icons.task_alt,
+                    label: 'Paid',
+                    value: Money.fromPaise(summary.paidPaise).format(),
+                  ),
+                  _SummaryTile(
+                    icon: summary.outstandingPaise == 0
+                        ? Icons.check_circle_outline
+                        : Icons.pending_outlined,
+                    label: 'Outstanding',
+                    value: Money.fromPaise(summary.outstandingPaise).format(),
+                  ),
+                  _SummaryTile(
+                    icon: Icons.payments_outlined,
+                    label: 'Payout received',
+                    value: Money.fromPaise(summary.payoutPaise).format(),
+                  ),
+                ];
+                if (summary.overpaidPaise > 0) {
+                  tiles.add(
+                    _SummaryTile(
+                      icon: Icons.savings_outlined,
+                      label: 'Overpaid',
+                      value: Money.fromPaise(summary.overpaidPaise).format(),
+                    ),
+                  );
+                }
+                if (constraints.maxWidth >= 520) {
+                  return Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final tile in tiles)
+                        SizedBox(
+                          width: (constraints.maxWidth - 24) / 3,
+                          child: tile,
+                        ),
+                    ],
+                  );
+                }
+                return Column(
+                  children: [
+                    for (var index = 0; index < tiles.length; index++) ...[
+                      tiles[index],
+                      if (index != tiles.length - 1) const SizedBox(height: 8),
+                    ],
+                  ],
+                );
+              },
+            ),
+            if (!summary.hasActivity) ...[
+              const SizedBox(height: 12),
+              const Text(
+                'No installment or payout activity is recorded for this member in this kitty.',
+              ),
+            ] else if (summary.payoutPaise == 0) ...[
+              const SizedBox(height: 12),
+              const Text('No payout has been allocated to this member yet.'),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SummaryTile extends StatelessWidget {
+  const _SummaryTile({
+    required this.icon,
+    required this.label,
+    required this.value,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 20),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: Theme.of(context).textTheme.labelMedium),
+                const SizedBox(height: 4),
+                Text(
+                  value,
+                  style: Theme.of(context).textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w800),
+                ),
+              ],
             ),
           ),
         ],

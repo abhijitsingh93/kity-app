@@ -88,6 +88,31 @@ class FinancialReportTotals {
   final int payoutPaise;
 }
 
+class SelectedKittyMemberSummary {
+  const SelectedKittyMemberSummary({
+    required this.kittyName,
+    required this.netPayablePaise,
+    required this.paidPaise,
+    required this.outstandingPaise,
+    required this.overpaidPaise,
+    required this.payoutPaise,
+  });
+
+  final String kittyName;
+  final int netPayablePaise;
+  final int paidPaise;
+  final int outstandingPaise;
+  final int overpaidPaise;
+  final int payoutPaise;
+
+  bool get hasActivity =>
+      netPayablePaise != 0 ||
+      paidPaise != 0 ||
+      outstandingPaise != 0 ||
+      overpaidPaise != 0 ||
+      payoutPaise != 0;
+}
+
 class FinancialReport {
   const FinancialReport({
     required this.entityName,
@@ -133,6 +158,57 @@ class FinancialReportService {
   FinancialReportService(this.database);
 
   final AppDatabase database;
+
+  Future<SelectedKittyMemberSummary> createMemberKittySummary({
+    required String memberId,
+    required String kittyId,
+  }) async {
+    final kitty = await (database.select(
+      database.kitties,
+    )..where((row) => row.id.equals(kittyId))).getSingle();
+    final dues = await PaymentRepository(database)
+        .getDues(memberId: memberId, kittyId: kittyId, refreshPenalties: false);
+    final payouts = (await PayoutRepository(database).getActivitiesForMember(
+      memberId,
+    )).where((activity) => activity.kittyId == kittyId).toList(growable: false);
+    final netPayablePaise = dues.fold<int>(
+      0,
+      (total, due) =>
+          total +
+          due.due.amountPaise -
+          due.due.dividendCreditPaise +
+          due.due.penaltyPaise,
+    );
+    final paidPaise = dues.fold<int>(
+      0,
+      (total, due) => total + due.amountPaidPaise,
+    );
+    var outstandingPaise = 0;
+    var overpaidPaise = 0;
+    for (final due in dues) {
+      final net =
+          due.due.amountPaise -
+          due.due.dividendCreditPaise +
+          due.due.penaltyPaise;
+      if (net > due.amountPaidPaise) {
+        outstandingPaise += net - due.amountPaidPaise;
+      } else if (due.amountPaidPaise > net) {
+        overpaidPaise += due.amountPaidPaise - net;
+      }
+    }
+    final payoutPaise = payouts.fold<int>(
+      0,
+      (total, payout) => total + payout.allocationPaise,
+    );
+    return SelectedKittyMemberSummary(
+      kittyName: kitty.name,
+      netPayablePaise: netPayablePaise,
+      paidPaise: paidPaise,
+      outstandingPaise: outstandingPaise,
+      overpaidPaise: overpaidPaise,
+      payoutPaise: payoutPaise,
+    );
+  }
 
   Future<FinancialReport> createMemberReport(
     String memberId, {
@@ -264,8 +340,9 @@ class FinancialReportService {
     LedgerDueRow row,
     List<Payment> duePayments,
   ) {
-    duePayments.sort((left, right) => left.paidAt.compareTo(right.paidAt));
-    final paid = duePayments.fold<int>(
+    final sortedPayments = [...duePayments]
+      ..sort((left, right) => left.paidAt.compareTo(right.paidAt));
+    final paid = sortedPayments.fold<int>(
       0,
       (total, payment) => total + payment.amountPaise,
     );
@@ -289,7 +366,7 @@ class FinancialReportService {
       paidPaise: paid,
       outstandingPaise: outstanding,
       overpaidPaise: overpaid,
-      payments: duePayments
+      payments: sortedPayments
           .map(
             (payment) => FinancialReportPayment(
               date: DateTime.fromMillisecondsSinceEpoch(payment.paidAt),

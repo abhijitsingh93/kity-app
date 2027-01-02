@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,60 +9,54 @@ import '../backup/accounting_export_service.dart';
 import '../backup/backup_service.dart';
 import '../backup/profile_export_action.dart';
 import '../backup/profile_export_service.dart';
-import 'app_lock_service.dart';
 import 'audit_page.dart';
 import '../reminders/reminder_pages.dart';
 import '../reminders/statement_pages.dart';
 
+typedef AccountingFileSaver = Future<Uri?> Function({
+  required String fileName,
+  required Uint8List bytes,
+  required String mimeType,
+});
+typedef AccountingCsvGenerator = Future<Uint8List> Function(String kittyId);
+typedef AccountingWorkbookGenerator = Future<Uint8List> Function(
+  String kittyId,
+);
+typedef BackupFileSaver = Future<Uri?> Function({
+  required String fileName,
+  required Uint8List bytes,
+  required String mimeType,
+});
+typedef BackupFilePicker = Future<List<PlatformFile>> Function();
+
 class SecuritySettingsPage extends StatefulWidget {
-  const SecuritySettingsPage({required this.database, super.key});
+  const SecuritySettingsPage({
+    required this.database,
+    this.accountingFileSaver,
+    this.accountingCsvGenerator,
+    this.accountingWorkbookGenerator,
+    this.backupFileSaver,
+    this.backupFilePicker,
+    this.onBackupRestored,
+    super.key,
+  });
 
   final AppDatabase database;
+  final AccountingFileSaver? accountingFileSaver;
+  final AccountingCsvGenerator? accountingCsvGenerator;
+  final AccountingWorkbookGenerator? accountingWorkbookGenerator;
+  final BackupFileSaver? backupFileSaver;
+  final BackupFilePicker? backupFilePicker;
+  final VoidCallback? onBackupRestored;
 
   @override
   State<SecuritySettingsPage> createState() => _SecuritySettingsPageState();
 }
 
 class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
-  final _pinController = TextEditingController();
   final _secretController = TextEditingController();
   String? _message;
-  bool _enabled = false;
-
-  late final AppLockService _lock;
-
-  @override
-  void initState() {
-    super.initState();
-    _lock = AppLockService(
-      secretStore: DeviceSecretStore(),
-      biometricGateway: LocalBiometricGateway(),
-    );
-    _refresh();
-  }
-
-  Future<void> _refresh() async {
-    try {
-      final enabled = await _lock.isEnabled();
-      if (mounted) setState(() => _enabled = enabled);
-    } catch (_) {
-      if (mounted) setState(() => _enabled = false);
-    }
-  }
-
-  Future<void> _configurePin() async {
-    try {
-      await _lock.configurePin(_pinController.text);
-      if (!mounted) return;
-      _pinController.clear();
-      await _refresh();
-      if (!mounted) return;
-      setState(() => _message = 'App PIN configured.');
-    } on ArgumentError catch (error) {
-      if (!mounted) return;
-      setState(() => _message = error.message.toString());
-    }
-  }
+  bool _accountingBusy = false;
 
   Future<void> _exportBackup() async {
     if (_secretController.text.isEmpty) {
@@ -72,11 +66,17 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
     try {
       final bytes = await EncryptedBackupService(widget.database)
           .exportBackup(_secretController.text);
-      final saved = await FilePicker.saveFile(
-        fileName: 'kitty-manager-backup.kmb',
-        bytes: bytes,
-        mimeType: 'application/octet-stream',
-      );
+      final saved =
+          await (widget.backupFileSaver?.call(
+                fileName: 'kitty-manager-backup.kmb',
+                bytes: bytes,
+                mimeType: 'application/octet-stream',
+              ) ??
+              DeviceFileGateway().save(
+                fileName: 'kitty-manager-backup.kmb',
+                bytes: bytes,
+                mimeType: 'application/octet-stream',
+              ));
       if (!mounted) return;
       setState(
         () => _message = saved == null
@@ -90,75 +90,126 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
   }
 
   Future<void> _exportAccounting() async {
-    final kitties = await widget.database.select(widget.database.kitties).get();
-    if (kitties.isEmpty) {
-      if (!mounted) return;
-      setState(
-        () => _message = 'Create a kitty before exporting accounting records.',
-      );
-      return;
-    }
+    if (_accountingBusy) return;
+    setState(() => _accountingBusy = true);
     try {
-      final kittyName = kitties.first.name.replaceAll(
-        RegExp(r'[^A-Za-z0-9_-]'),
-        '_',
-      );
-      final bytes = await AccountingExportService(
-        widget.database,
-        DocumentFactory(),
-      ).createCsvSnapshot(kitties.first.id);
-      final saved = await FilePicker.saveFile(
-        fileName: 'accounting-$kittyName.csv',
-        bytes: bytes,
-        mimeType: 'text/csv',
-      );
+      final kitty = await _selectAccountingKitty();
+      if (kitty == null) {
+        if (!mounted) return;
+        _showAccountingResult('Accounting export cancelled.');
+        return;
+      }
+      final kittyName = _sanitizeFileName(kitty.name);
+      final bytes =
+          await (widget.accountingCsvGenerator?.call(kitty.id) ??
+              AccountingExportService(
+                widget.database,
+                DocumentFactory(),
+              ).createCsvSnapshot(kitty.id));
+      final saved =
+          await (widget.accountingFileSaver?.call(
+                fileName: 'accounting-$kittyName.csv',
+                bytes: bytes,
+                mimeType: 'text/csv',
+              ) ??
+              DeviceFileGateway().save(
+                fileName: 'accounting-$kittyName.csv',
+                bytes: bytes,
+                mimeType: 'text/csv',
+              ));
       if (!mounted) return;
-      setState(
-        () => _message = saved == null
+      _showAccountingResult(
+        saved == null
             ? 'Accounting export cancelled.'
             : 'Accounting CSV exported.',
       );
     } catch (error) {
       if (!mounted) return;
-      setState(() => _message = 'Accounting export failed: $error');
+      _showAccountingResult('Accounting export failed: $error');
+    } finally {
+      if (mounted) setState(() => _accountingBusy = false);
     }
   }
 
   Future<void> _exportAccountingWorkbook() async {
-    final kitties = await widget.database.select(widget.database.kitties).get();
-    if (kitties.isEmpty) {
-      if (!mounted) return;
-      setState(
-        () => _message = 'Create a kitty before exporting accounting records.',
-      );
-      return;
-    }
-
+    if (_accountingBusy) return;
+    setState(() => _accountingBusy = true);
     try {
-      final kittyName = kitties.first.name.replaceAll(
-        RegExp(r'[^A-Za-z0-9_-]'),
-        '_',
-      );
-      final bytes = await AccountingExportService(
-        widget.database,
-        DocumentFactory(),
-      ).createWorkbook(kitties.first.id);
-      final saved = await FilePicker.saveFile(
-        fileName: 'accounting-$kittyName.xlsx',
-        bytes: bytes,
-        mimeType:
-            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      );
+      final kitty = await _selectAccountingKitty();
+      if (kitty == null) {
+        if (!mounted) return;
+        _showAccountingResult('Workbook export cancelled.');
+        return;
+      }
+      final kittyName = _sanitizeFileName(kitty.name);
+      final bytes =
+          await (widget.accountingWorkbookGenerator?.call(kitty.id) ??
+              AccountingExportService(
+                widget.database,
+                DocumentFactory(),
+              ).createWorkbook(kitty.id));
+      final saved =
+          await (widget.accountingFileSaver?.call(
+                fileName: 'accounting-$kittyName.xlsx',
+                bytes: bytes,
+                mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+              ) ??
+              DeviceFileGateway().save(
+                fileName: 'accounting-$kittyName.xlsx',
+                bytes: bytes,
+                mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+              ));
       if (!mounted) return;
-      setState(
-        () => _message = saved == null
+      _showAccountingResult(
+        saved == null
             ? 'Workbook export cancelled.'
             : 'Accounting workbook exported.',
       );
     } catch (error) {
       if (!mounted) return;
-      setState(() => _message = 'Workbook export failed: $error');
+      _showAccountingResult('Workbook export failed: $error');
+    } finally {
+      if (mounted) setState(() => _accountingBusy = false);
     }
+  }
+
+  Future<Kitty?> _selectAccountingKitty() async {
+    final kitties = await widget.database.select(widget.database.kitties).get();
+    if (!mounted) return null;
+    if (kitties.isEmpty) {
+      _showAccountingResult(
+        'Create a kitty before exporting accounting records.',
+      );
+      return null;
+    }
+    if (kitties.length == 1) return kitties.single;
+    return showDialog<Kitty>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: const Text('Select kitty'),
+        children: [
+          for (final kitty in kitties)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(dialogContext, kitty),
+              child: Text(kitty.name),
+            ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _sanitizeFileName(String value) =>
+      value.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+
+  void _showAccountingResult(String message) {
+    if (!mounted) return;
+    setState(() => _message = message);
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _exportBulkProfiles({
@@ -189,15 +240,19 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
       setState(() => _message = 'Enter the backup secret.');
       return;
     }
-    final picked = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['kmb'],
-    );
-    if (picked.isEmpty || picked.single.path == null) return;
+    final picked =
+        await (widget.backupFilePicker?.call() ??
+            FilePicker.pickFiles(
+              type: FileType.custom,
+              allowedExtensions: ['kmb'],
+            ));
+    if (picked.isEmpty) return;
     try {
+      final file = picked.single;
+      final bytes = await file.readAsBytes();
       final service = EncryptedBackupService(widget.database);
       final backup = await service.validate(
-        await File(picked.single.path!).readAsBytes(),
+        Uint8List.fromList(bytes),
         _secretController.text,
       );
       if (!mounted) return;
@@ -223,6 +278,7 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
       if (confirmed == true) {
         await service.restoreConfirmed(backup);
         if (!mounted) return;
+        widget.onBackupRestored?.call();
         setState(() => _message = 'Backup restored successfully.');
       }
     } on FormatException catch (error) {
@@ -236,7 +292,6 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
 
   @override
   void dispose() {
-    _pinController.dispose();
     _secretController.dispose();
     super.dispose();
   }
@@ -248,36 +303,6 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text(
-            'App lock',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 8),
-          Text(_enabled ? 'PIN lock is enabled.' : 'PIN lock is disabled.'),
-          TextField(
-            controller: _pinController,
-            obscureText: true,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'New 4–8 digit PIN'),
-          ),
-          const SizedBox(height: 8),
-          FilledButton(
-            onPressed: _configurePin,
-            child: const Text('Configure PIN'),
-          ),
-          if (_enabled)
-            OutlinedButton(
-              onPressed: () async {
-                await _lock.disable();
-                await _refresh();
-                if (!mounted) return;
-                setState(() => _message = 'App PIN disabled.');
-              },
-              child: const Text('Disable PIN'),
-            ),
-          const SizedBox(height: 20),
-          const Divider(),
-          const SizedBox(height: 12),
           const Text(
             'Data',
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
@@ -307,12 +332,20 @@ class _SecuritySettingsPageState extends State<SecuritySettingsPage> {
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
           ),
           OutlinedButton(
-            onPressed: _exportAccounting,
-            child: const Text('Export selected kitty accounting CSV'),
+            onPressed: _accountingBusy ? null : _exportAccounting,
+            child: Text(
+              _accountingBusy
+                  ? 'Preparing accounting export...'
+                  : 'Export selected kitty accounting CSV',
+            ),
           ),
           OutlinedButton(
-            onPressed: _exportAccountingWorkbook,
-            child: const Text('Export selected kitty accounting workbook'),
+            onPressed: _accountingBusy ? null : _exportAccountingWorkbook,
+            child: Text(
+              _accountingBusy
+                  ? 'Preparing accounting export...'
+                  : 'Export selected kitty accounting workbook',
+            ),
           ),
           const SizedBox(height: 20),
           const Text(

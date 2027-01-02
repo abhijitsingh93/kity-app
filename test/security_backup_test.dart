@@ -1,15 +1,12 @@
 import 'dart:convert';
 
-import 'package:flutter/widgets.dart';
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kitty_manager/main.dart';
 import 'package:kitty_manager/core/database/app_database.dart';
 import 'package:kitty_manager/core/platform/device_integrations.dart';
 import 'package:kitty_manager/features/backup/backup_service.dart';
 import 'package:kitty_manager/features/reminders/reminder_service.dart';
-import 'package:kitty_manager/features/security/app_lock_service.dart';
 import 'package:kitty_manager/features/kitties/kitty_model.dart';
 import 'package:kitty_manager/features/kitties/kitty_repository.dart';
 import 'package:kitty_manager/core/domain/cycle_schedule.dart';
@@ -17,35 +14,7 @@ import 'package:kitty_manager/features/members/member_model.dart';
 import 'package:kitty_manager/features/members/member_repository.dart';
 import 'package:kitty_manager/features/backup/accounting_export_service.dart';
 
-class _MemorySecretStore implements SecretStore {
-  final Map<String, String> values = {};
-
-  @override
-  Future<void> delete(String key) async => values.remove(key);
-
-  @override
-  Future<String?> read(String key) async => values[key];
-
-  @override
-  Future<void> write(String key, String value) async => values[key] = value;
-}
-
 void main() {
-  testWidgets(
-    'settings page disposed after async lock refresh does not update state',
-    (tester) async {
-      final database = AppDatabase.forTesting(NativeDatabase.memory());
-      addTearDown(database.close);
-
-      await tester.pumpWidget(KittyManagerApp(database: database));
-      await tester.pump();
-      await tester.pumpWidget(const SizedBox());
-      await tester.pump();
-
-      expect(tester.takeException(), same(null));
-    },
-  );
-
   test('reminder templates render without unresolved optional values', () {
     const service = ReminderService();
     final text = service
@@ -60,27 +29,6 @@ void main() {
     expect(text, contains('₹1,25,000'));
     expect(text, isNot(contains('{upiId}')));
   });
-
-  test(
-    'PIN lock stores a verified PIN and biometric fallback can authenticate',
-    () async {
-      final store = _MemorySecretStore();
-      var biometricResult = true;
-      final lock = AppLockService(
-        secretStore: store,
-        biometricGateway: LocalBiometricGateway(
-          authenticateOverride: (_) async => biometricResult,
-        ),
-      );
-      expect(await lock.isEnabled(), isFalse);
-      await lock.configurePin('1234');
-      expect(await lock.isEnabled(), isTrue);
-      expect(await lock.verifyPin('1234'), isTrue);
-      expect(await lock.verifyPin('9999'), isFalse);
-      expect(await lock.verifyBiometric('Unlock Kitty Manager'), isTrue);
-      biometricResult = false;
-    },
-  );
 
   test('encrypted backup round-trips and rejects a wrong secret', () async {
     final database = AppDatabase.forTesting(NativeDatabase.memory());

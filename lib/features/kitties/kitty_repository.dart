@@ -6,6 +6,7 @@ import '../../core/database/app_database.dart';
 import '../../core/domain/cycle_schedule.dart';
 import '../../core/domain/ids.dart';
 import '../../core/domain/local_repository.dart';
+import '../corrections/financial_correction.dart';
 import 'kitty_model.dart';
 
 class KittyRepository implements LocalRepository<KittyRecord> {
@@ -63,6 +64,208 @@ class KittyRepository implements LocalRepository<KittyRecord> {
           ..where((cycle) => cycle.kittyId.equals(kittyId))
           ..orderBy([(cycle) => OrderingTerm.asc(cycle.cycleNumber)]))
         .get();
+  }
+
+  FinancialCorrectionPreview previewCycleDueCorrection({
+    required KittyCycle cycle,
+    required int amountPaise,
+    required DateTime dueAt,
+  }) {
+    return FinancialCorrectionPreview(
+      original: {
+        'cycleNumber': cycle.cycleNumber,
+        'dueAt': DateTime.fromMillisecondsSinceEpoch(
+          cycle.dueAt,
+          isUtc: true,
+        ).toIso8601String(),
+      },
+      corrected: {
+        'cycleNumber': cycle.cycleNumber,
+        'dueAt': dueAt.toUtc().toIso8601String(),
+        'amountPaise': amountPaise,
+      },
+      affectedEntities: ['cycle:${cycle.id}', 'kitty:${cycle.kittyId}'],
+    );
+  }
+
+  Future<FinancialCorrectionPreview> previewCycleCorrection({
+    required String cycleId,
+    required int amountPaise,
+    required DateTime dueAt,
+  }) async {
+    final cycle = await (_database.select(
+      _database.kittyCycles,
+    )..where((row) => row.id.equals(cycleId))).getSingleOrNull();
+    if (cycle == null) throw ArgumentError('Cycle not found.');
+    final payout = await (_database.select(
+      _database.payouts,
+    )..where((row) => row.cycleId.equals(cycleId))).getSingleOrNull();
+    final preview = previewCycleDueCorrection(
+      cycle: cycle,
+      amountPaise: amountPaise,
+      dueAt: dueAt,
+    );
+    if (payout != null) {
+      return FinancialCorrectionPreview(
+        original: preview.original,
+        corrected: preview.corrected,
+        affectedEntities: preview.affectedEntities,
+        blockedReason: 'This cycle has a recorded payout. Correct or reverse the payout before changing the cycle.',
+      );
+    }
+    return preview;
+  }
+
+  Future<void> correctCycle({
+    required String cycleId,
+    required int amountPaise,
+    required DateTime dueAt,
+    required String reason,
+  }) async {
+    if (reason.trim().isEmpty) {
+      throw ArgumentError('Enter a reason for the correction.');
+    }
+    if (amountPaise <= 0) {
+      throw ArgumentError('Cycle amount must be greater than zero.');
+    }
+    await _database.transaction(() async {
+      final preview = await previewCycleCorrection(
+        cycleId: cycleId,
+        amountPaise: amountPaise,
+        dueAt: dueAt,
+      );
+      if (preview.isBlocked) {
+        throw StateError(
+          preview.blockedReason ?? 'This correction is blocked.',
+        );
+      }
+      await (_database.update(
+        _database.kittyCycles,
+      )..where((row) => row.id.equals(cycleId))).write(
+        KittyCyclesCompanion(
+          dueAt: Value(dueAt.toUtc().millisecondsSinceEpoch),
+        ),
+      );
+      final dues = await (_database.select(
+        _database.installmentDues,
+      )..where((row) => row.cycleId.equals(cycleId))).get();
+      for (final due in dues) {
+        final payments = await (_database.select(
+          _database.payments,
+        )..where((payment) => payment.dueId.equals(due.id))).get();
+        final paid = payments.fold<int>(
+          0,
+          (total, payment) => total + payment.amountPaise,
+        );
+        if (paid > amountPaise - due.dividendCreditPaise) {
+          throw ArgumentError(
+            'The cycle correction would create an invalid overpayment.',
+          );
+        }
+        await (_database.update(_database.installmentDues)
+              ..where((row) => row.id.equals(due.id)))
+            .write(InstallmentDuesCompanion(amountPaise: Value(amountPaise)));
+      }
+      await _database
+          .into(_database.auditEntries)
+          .insert(
+            AuditEntriesCompanion.insert(
+              id: generateId(),
+              entityType: 'cycle',
+              entityId: cycleId,
+              action: 'cycle_corrected',
+              payloadJson: jsonEncode(preview.toAuditPayload(reason: reason)),
+              createdAt: DateTime.now().toUtc().millisecondsSinceEpoch,
+            ),
+          );
+    });
+  }
+
+  Future<void> correctFutureCycles({
+    required String kittyId,
+    required int fromCycleNumber,
+    required int amountPaise,
+    required String reason,
+  }) async {
+    if (reason.trim().isEmpty) {
+      throw ArgumentError('Enter a reason for the correction.');
+    }
+    if (amountPaise <= 0) {
+      throw ArgumentError('Cycle amount must be greater than zero.');
+    }
+    await _database.transaction(() async {
+      final kitty = await (_database.select(
+        _database.kitties,
+      )..where((row) => row.id.equals(kittyId))).getSingleOrNull();
+      if (kitty == null) throw ArgumentError('Kitty not found.');
+      final cycles =
+          await (_database.select(_database.kittyCycles)..where(
+                (row) => Expression.and([
+                  row.kittyId.equals(kittyId),
+                  row.cycleNumber.isBiggerOrEqualValue(fromCycleNumber),
+                ]),
+              ))
+              .get();
+      if (cycles.isEmpty) {
+        throw ArgumentError('No future cycles are available.');
+      }
+      final affected = <String>[];
+      for (final cycle in cycles) {
+        final payout = await (_database.select(
+          _database.payouts,
+        )..where((row) => row.cycleId.equals(cycle.id))).getSingleOrNull();
+        if (payout != null) {
+          throw StateError(
+            'Future-cycle correction cannot include a cycle with a recorded payout.',
+          );
+        }
+        final dues = await (_database.select(
+          _database.installmentDues,
+        )..where((row) => row.cycleId.equals(cycle.id))).get();
+        for (final due in dues) {
+          final paid = await (_database.select(
+            _database.payments,
+          )..where((row) => row.dueId.equals(due.id))).get();
+          final paidPaise = paid.fold<int>(
+            0,
+            (total, payment) => total + payment.amountPaise,
+          );
+          if (paidPaise > amountPaise - due.dividendCreditPaise) {
+            throw StateError(
+              'A future cycle already has payments that conflict with the correction.',
+            );
+          }
+          await (_database.update(_database.installmentDues)
+                ..where((row) => row.id.equals(due.id)))
+              .write(InstallmentDuesCompanion(amountPaise: Value(amountPaise)));
+        }
+        affected.add('cycle:${cycle.id}');
+      }
+      await (_database.update(_database.kitties)
+            ..where((row) => row.id.equals(kittyId)))
+          .write(KittiesCompanion(installmentPaise: Value(amountPaise)));
+      await _database
+          .into(_database.auditEntries)
+          .insert(
+            AuditEntriesCompanion.insert(
+              id: generateId(),
+              entityType: 'kitty',
+              entityId: kittyId,
+              action: 'future_cycles_corrected',
+              payloadJson: jsonEncode({
+                'reason': reason,
+                'before': {'installmentPaise': kitty.installmentPaise},
+                'after': {
+                  'installmentPaise': amountPaise,
+                  'fromCycleNumber': fromCycleNumber,
+                },
+                'affectedEntities': affected,
+                'recordedAt': DateTime.now().toUtc().toIso8601String(),
+              }),
+              createdAt: DateTime.now().toUtc().millisecondsSinceEpoch,
+            ),
+          );
+    });
   }
 
   @override

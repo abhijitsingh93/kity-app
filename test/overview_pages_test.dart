@@ -226,6 +226,13 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Kitties and slots'), findsOneWidget);
+    expect(find.text('Selected kitty financial summary'), findsOneWidget);
+    expect(find.text('Financial summary'), findsOneWidget);
+    expect(find.text('Net payable'), findsOneWidget);
+    expect(find.text('Paid'), findsOneWidget);
+    expect(find.text('Payout received'), findsOneWidget);
+    await tester.ensureVisible(find.text('Kitties and slots'));
+    await tester.pumpAndSettle();
     await _expandSection(tester, 'Kitties and slots');
     expect(find.textContaining('Lucky group · Slot 1'), findsOneWidget);
     await tester.tap(find.textContaining('Lucky group · Slot 1'));

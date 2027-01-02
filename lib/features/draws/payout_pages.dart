@@ -8,6 +8,8 @@ import 'package:path_provider/path_provider.dart';
 import '../../core/domain/ids.dart';
 import '../../core/domain/money.dart';
 import '../kitties/kitty_model.dart';
+import '../corrections/financial_correction_dialog.dart';
+import '../../core/ui/semantic_colors.dart';
 import '../ledger/payment_repository.dart';
 import '../members/enrollment_repository.dart';
 import 'payout_repository.dart';
@@ -98,6 +100,21 @@ class _PayoutCyclesPageState extends State<PayoutCyclesPage> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  Future<void> _reverse(PayoutCycleSummary cycle) async {
+    final preview = await widget.repository.previewPayoutCorrection(
+      cycleId: cycle.id,
+    );
+    if (!mounted) return;
+    await showFinancialCorrectionDialog(
+      context: context,
+      title: 'Reverse payout',
+      preview: preview,
+      confirm: (reason) =>
+          widget.repository.reversePayout(cycleId: cycle.id, reason: reason),
+    );
+    if (mounted) setState(_reload);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -154,6 +171,13 @@ class _PayoutCyclesPageState extends State<PayoutCyclesPage> {
             Text(
               'Due ${MaterialLocalizations.of(context).formatMediumDate(cycle.dueAt)}',
             ),
+            const SizedBox(height: 6),
+            SemanticStatusChip(
+              status: payout == null
+                  ? SemanticStatus.pending
+                  : SemanticStatus.completed,
+              label: payout == null ? 'Payout pending' : 'Payout paid',
+            ),
             if (payout == null)
               const Padding(
                 padding: EdgeInsets.only(top: 8),
@@ -178,11 +202,22 @@ class _PayoutCyclesPageState extends State<PayoutCyclesPage> {
             const SizedBox(height: 8),
             Align(
               alignment: Alignment.centerRight,
-              child: OutlinedButton(
-                onPressed: canRecord ? () => _record(cycle) : null,
-                child: Text(
-                  payout == null ? 'Record payout' : 'Correct payout',
-                ),
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                children: [
+                  if (payout != null)
+                    OutlinedButton(
+                      onPressed: () => _reverse(cycle),
+                      child: const Text('Reverse payout'),
+                    ),
+                  OutlinedButton(
+                    onPressed: canRecord ? () => _record(cycle) : null,
+                    child: Text(
+                      payout == null ? 'Record payout' : 'Correct payout',
+                    ),
+                  ),
+                ],
               ),
             ),
           ],

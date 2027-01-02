@@ -18,7 +18,6 @@ import 'features/members/enrollment_repository.dart';
 import 'features/members/member_pages.dart';
 import 'features/members/member_repository.dart';
 import 'features/security/settings_page.dart';
-import 'features/security/app_lock_service.dart';
 
 void main() {
   runApp(KittyManagerApp(database: AppDatabase()));
@@ -87,66 +86,8 @@ class KittyHomeShell extends StatefulWidget {
 class _KittyHomeShellState extends State<KittyHomeShell> {
   int _selectedIndex = 0;
   DueStatus? _ledgerInitialStatus;
-  bool _locked = false;
-  bool _lockChecked = false;
   final Map<int, Widget> _primaryPageCache = {};
   final Set<int> _visitedPrimaryPages = {0};
-
-  @override
-  void initState() {
-    super.initState();
-    _lockChecked = true;
-    _checkLock();
-  }
-
-  Future<void> _checkLock() async {
-    final lock = AppLockService(
-      secretStore: DeviceSecretStore(),
-      biometricGateway: LocalBiometricGateway(),
-    );
-    var enabled = false;
-    try {
-      enabled = await lock.isEnabled();
-    } catch (_) {
-      enabled = false;
-    }
-    if (!mounted) return;
-    setState(() {
-      _lockChecked = true;
-      _locked = enabled;
-    });
-    if (enabled) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _showUnlock(lock));
-    }
-  }
-
-  Future<void> _showUnlock(AppLockService lock) async {
-    final pinController = TextEditingController();
-    final unlocked = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => AlertDialog(
-        title: const Text('Unlock Kitty Manager'),
-        content: TextField(
-          controller: pinController,
-          obscureText: true,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(labelText: 'PIN'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () async {
-              final valid = await lock.verifyPin(pinController.text);
-              if (context.mounted) Navigator.pop(context, valid);
-            },
-            child: const Text('Unlock'),
-          ),
-        ],
-      ),
-    );
-    pinController.dispose();
-    if (mounted) setState(() => _locked = unlocked != true);
-  }
 
   static const _destinations = <NavigationDestination>[
     NavigationDestination(
@@ -173,14 +114,6 @@ class _KittyHomeShellState extends State<KittyHomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_lockChecked) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    }
-    if (_locked) {
-      return const Scaffold(
-        body: Center(child: Text('Kitty Manager is locked')),
-      );
-    }
     return LayoutBuilder(
       builder: (context, constraints) {
         final appBar = AppBar(
@@ -196,7 +129,19 @@ class _KittyHomeShellState extends State<KittyHomeShell> {
                 if (database == null) return;
                 Navigator.of(context).push<void>(
                   MaterialPageRoute(
-                    builder: (_) => SecuritySettingsPage(database: database),
+                    builder: (_) => SecuritySettingsPage(
+                      database: database,
+                      onBackupRestored: () {
+                        _primaryPageCache.clear();
+                        _visitedPrimaryPages
+                          ..clear()
+                          ..add(0);
+                        setState(() {
+                          _ledgerInitialStatus = null;
+                          _selectedIndex = 0;
+                        });
+                      },
+                    ),
                   ),
                 );
               },

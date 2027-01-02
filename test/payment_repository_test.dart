@@ -443,6 +443,54 @@ void main() {
       expect(find.text('Kitty B · Cycle 1'), findsOneWidget);
     },
   );
+
+  test('corrects and reverses a recorded payment with audit', () async {
+    final database = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(database.close);
+    await KittyRepository(database).save(_kitty());
+    await MemberRepository(database).save(_member());
+    await EnrollmentRepository(database).createSlot(
+      kittyId: 'kitty',
+      slotNumber: 1,
+      holders: const [
+        SlotHolderInput(memberId: 'member', shareBasisPoints: 10000),
+      ],
+    );
+    final repository = PaymentRepository(database);
+    final due = (await repository.getDues(asOf: DateTime(2026, 1, 2))).first;
+    final paymentId = await repository.recordPayment(
+      dueId: due.due.id,
+      amountPaise: 3000,
+      paidAt: DateTime(2026, 1, 2),
+      mode: PaymentMode.cash,
+    );
+
+    await repository.correctPayment(
+      paymentId: paymentId,
+      amountPaise: 4000,
+      paidAt: DateTime(2026, 1, 3),
+      mode: PaymentMode.upi,
+      reason: 'Wrong collection amount',
+      reference: 'UPI-CORRECTED',
+    );
+    final corrected = (await database.select(database.payments).get()).single;
+    expect(corrected.amountPaise, 4000);
+    expect(corrected.paymentMode, 'upi');
+    expect(corrected.reference, 'UPI-CORRECTED');
+
+    await repository.reversePayment(
+      paymentId: paymentId,
+      reason: 'Duplicate entry',
+    );
+    expect(await database.select(database.payments).get(), isEmpty);
+    final audit = await (database.select(
+      database.auditEntries,
+    )..where((entry) => entry.entityType.equals('payment'))).get();
+    expect(audit.map((entry) => entry.action), [
+      'payment_corrected',
+      'payment_reversed',
+    ]);
+  });
 }
 
 Finder _choiceChip(String prefix) {

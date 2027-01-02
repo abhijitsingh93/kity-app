@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/database/app_database.dart';
+import '../../core/ui/semantic_colors.dart';
 
 class AuditHistoryPage extends StatefulWidget {
   const AuditHistoryPage({required this.database, super.key});
@@ -52,33 +53,50 @@ class _AuditHistoryPageState extends State<AuditHistoryPage> {
             padding: const EdgeInsets.all(16),
             children: [
               for (final entry in snapshot.data!)
-                Card(
-                  child: ListTile(
-                    title: Text(entry.action),
-                    subtitle: Text(
-                      '${entry.entityType} · ${entry.entityId}\n'
-                      '${DateTime.fromMillisecondsSinceEpoch(entry.createdAt, isUtc: true).toLocal()}',
-                    ),
-                    isThreeLine: true,
-                    onTap: () => showDialog<void>(
-                      context: context,
-                      builder: (_) => AlertDialog(
+                Builder(
+                  builder: (context) {
+                    final payload =
+                        jsonDecode(entry.payloadJson) as Map<String, dynamic>;
+                    final reason = payload['reason']?.toString();
+                    final isCorrection =
+                        entry.action.contains('correct') ||
+                        entry.action.contains('reversed');
+                    return Card(
+                      child: ListTile(
                         title: Text(entry.action),
-                        content: SingleChildScrollView(
-                          child: Text(
-                            const JsonEncoder.withIndent('  ')
-                                .convert(jsonDecode(entry.payloadJson)),
+                        subtitle: Text(
+                          '${entry.entityType} · ${entry.entityId}\n'
+                          '${reason == null || reason.isEmpty ? 'No reason recorded' : 'Reason: $reason'}\n'
+                          '${DateTime.fromMillisecondsSinceEpoch(entry.createdAt, isUtc: true).toLocal()}',
+                        ),
+                        isThreeLine: true,
+                        trailing: isCorrection
+                            ? const SemanticStatusChip(
+                                status: SemanticStatus.blocked,
+                                label: 'Correction',
+                              )
+                            : null,
+                        onTap: () => showDialog<void>(
+                          context: context,
+                          builder: (_) => AlertDialog(
+                            title: Text(entry.action),
+                            content: SingleChildScrollView(
+                              child: Text(
+                                const JsonEncoder.withIndent('  ')
+                                    .convert(jsonDecode(entry.payloadJson)),
+                              ),
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(context),
+                                child: const Text('Close'),
+                              ),
+                            ],
                           ),
                         ),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(context),
-                            child: const Text('Close'),
-                          ),
-                        ],
                       ),
-                    ),
-                  ),
+                    );
+                  },
                 ),
             ],
           );

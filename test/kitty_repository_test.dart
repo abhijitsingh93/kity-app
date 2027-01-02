@@ -146,63 +146,113 @@ void main() {
     expect((await repository.findById(kitty.id))?.graceDays, 0);
   });
 
-  test('protects auction dividend terms after installment dues exist',
-      () async {
+  test(
+    'protects auction dividend terms after installment dues exist',
+    () async {
+      final database = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(database.close);
+      final repository = KittyRepository(database);
+      final kitty = KittyRecord(
+        id: 'auction',
+        name: 'Auction group',
+        mode: KittyMode.auction,
+        installmentPaise: 10000,
+        cycleCount: 2,
+        frequency: CycleFrequency.monthly,
+        firstDueDate: DateTime(2026, 1, 1),
+        graceDays: 0,
+        createdAt: DateTime(2025, 12, 1),
+        commissionBasisPoints: 100,
+        dividendBasis: DividendBasis.members,
+        dividendDisposition: DividendDisposition.nextInstallment,
+      );
+      await repository.save(kitty);
+      await MemberRepository(database).save(
+        MemberRecord(
+          id: 'member',
+          name: 'Asha',
+          createdAt: DateTime(2025, 12, 1),
+        ),
+      );
+      await EnrollmentRepository(database).createSlot(
+        kittyId: kitty.id,
+        slotNumber: 1,
+        holders: const [
+          SlotHolderInput(memberId: 'member', shareBasisPoints: 10000),
+        ],
+      );
+
+      await expectLater(
+        repository.save(
+          KittyRecord(
+            id: kitty.id,
+            name: kitty.name,
+            mode: kitty.mode,
+            installmentPaise: kitty.installmentPaise,
+            cycleCount: kitty.cycleCount,
+            frequency: kitty.frequency,
+            firstDueDate: kitty.firstDueDate,
+            graceDays: kitty.graceDays,
+            createdAt: kitty.createdAt,
+            commissionBasisPoints: kitty.commissionBasisPoints,
+            dividendBasis: DividendBasis.slots,
+            dividendDisposition: kitty.dividendDisposition,
+          ),
+        ),
+        throwsStateError,
+      );
+      expect(
+        (await repository.findById(kitty.id))?.dividendBasis,
+        DividendBasis.members,
+      );
+    },
+  );
+
+  test('corrects one cycle due amount and due date with audit', () async {
     final database = AppDatabase.forTesting(NativeDatabase.memory());
     addTearDown(database.close);
     final repository = KittyRepository(database);
-    final kitty = KittyRecord(
-      id: 'auction',
-      name: 'Auction group',
-      mode: KittyMode.auction,
-      installmentPaise: 10000,
-      cycleCount: 2,
-      frequency: CycleFrequency.monthly,
-      firstDueDate: DateTime(2026, 1, 1),
-      graceDays: 0,
-      createdAt: DateTime(2025, 12, 1),
-      commissionBasisPoints: 100,
-      dividendBasis: DividendBasis.members,
-      dividendDisposition: DividendDisposition.nextInstallment,
+    await repository.save(
+      KittyRecord(
+        id: 'kitty-cycle',
+        name: 'Cycle kitty',
+        mode: KittyMode.luckyDraw,
+        installmentPaise: 10000,
+        cycleCount: 2,
+        frequency: CycleFrequency.monthly,
+        firstDueDate: DateTime(2026, 1, 1),
+        graceDays: 0,
+        createdAt: DateTime(2025, 12, 1),
+      ),
     );
-    await repository.save(kitty);
     await MemberRepository(database).save(
       MemberRecord(
-        id: 'member',
-        name: 'Asha',
+        id: 'member-cycle',
+        name: 'Cycle Member',
         createdAt: DateTime(2025, 12, 1),
       ),
     );
     await EnrollmentRepository(database).createSlot(
-      kittyId: kitty.id,
+      kittyId: 'kitty-cycle',
       slotNumber: 1,
       holders: const [
-        SlotHolderInput(memberId: 'member', shareBasisPoints: 10000),
+        SlotHolderInput(memberId: 'member-cycle', shareBasisPoints: 10000),
       ],
     );
-
-    await expectLater(
-      repository.save(
-        KittyRecord(
-          id: kitty.id,
-          name: kitty.name,
-          mode: kitty.mode,
-          installmentPaise: kitty.installmentPaise,
-          cycleCount: kitty.cycleCount,
-          frequency: kitty.frequency,
-          firstDueDate: kitty.firstDueDate,
-          graceDays: kitty.graceDays,
-          createdAt: kitty.createdAt,
-          commissionBasisPoints: kitty.commissionBasisPoints,
-          dividendBasis: DividendBasis.slots,
-          dividendDisposition: kitty.dividendDisposition,
-        ),
-      ),
-      throwsStateError,
+    final cycle = (await repository.getCycles('kitty-cycle')).first;
+    await repository.correctCycle(
+      cycleId: cycle.id,
+      amountPaise: 12000,
+      dueAt: DateTime(2026, 1, 5),
+      reason: 'Wrong entered cycle amount',
     );
-    expect(
-      (await repository.findById(kitty.id))?.dividendBasis,
-      DividendBasis.members,
-    );
+    final correctedDue = await (database.select(
+      database.installmentDues,
+    )..where((row) => row.cycleId.equals(cycle.id))).getSingle();
+    expect(correctedDue.amountPaise, 12000);
+    final audit = await (database.select(
+      database.auditEntries,
+    )..where((entry) => entry.entityType.equals('cycle'))).get();
+    expect(audit.single.action, 'cycle_corrected');
   });
 }

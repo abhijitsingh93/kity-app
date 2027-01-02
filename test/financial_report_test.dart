@@ -114,6 +114,18 @@ void main() {
       expect(kittyReport.totals.outstandingPaise, 1350000);
       expect(kittyReport.totals.payoutPaise, 2500000);
 
+      final selectedSummary = await FinancialReportService(database)
+          .createMemberKittySummary(
+            memberId: 'member-report',
+            kittyId: 'kitty-report',
+          );
+      expect(selectedSummary.kittyName, 'December Kitty');
+      expect(selectedSummary.netPayablePaise, 2350000);
+      expect(selectedSummary.paidPaise, 1000000);
+      expect(selectedSummary.outstandingPaise, 1350000);
+      expect(selectedSummary.payoutPaise, 2500000);
+      expect(selectedSummary.hasActivity, isTrue);
+
       final passbook = await StatementService(
         database,
         DocumentFactory(),
@@ -142,6 +154,54 @@ void main() {
       expect(transactionValues, contains(IntCellValue(2350000)));
     },
   );
+
+  test('member passbook handles dues with zero recorded payments', () async {
+    final database = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(database.close);
+
+    await MemberRepository(database).save(
+      MemberRecord(
+        id: 'member-due-no-payments',
+        name: 'No Payment Member',
+        createdAt: DateTime.utc(2026, 1, 1),
+      ),
+    );
+    await KittyRepository(database).save(
+      KittyRecord(
+        id: 'kitty-due-no-payments',
+        name: 'No Payment Kitty',
+        mode: KittyMode.luckyDraw,
+        installmentPaise: 100000,
+        cycleCount: 1,
+        frequency: CycleFrequency.monthly,
+        firstDueDate: DateTime.utc(2026, 2, 1),
+        graceDays: 0,
+        createdAt: DateTime.utc(2026, 1, 1),
+      ),
+    );
+    await EnrollmentRepository(database).createSlot(
+      kittyId: 'kitty-due-no-payments',
+      slotNumber: 1,
+      holders: const [
+        SlotHolderInput(
+          memberId: 'member-due-no-payments',
+          shareBasisPoints: 10000,
+        ),
+      ],
+    );
+
+    final report = await FinancialReportService(database)
+        .createMemberReport('member-due-no-payments');
+    expect(report.dues, hasLength(1));
+    expect(report.dues.single.payments, isEmpty);
+    expect(report.dues.single.outstandingPaise, 100000);
+
+    final passbook = await StatementService(
+      database,
+      DocumentFactory(),
+    ).createMemberPassbook('member-due-no-payments');
+    expect(passbook, isNotEmpty);
+  });
 
   test(
     'empty member and kitty reports have explicit no-activity state',
@@ -179,6 +239,17 @@ void main() {
           .createKittyReport('kitty-empty');
       expect(kittyReport.dues, isEmpty);
       expect(kittyReport.payouts, isEmpty);
+
+      final selectedSummary = await FinancialReportService(database)
+          .createMemberKittySummary(
+            memberId: 'member-empty',
+            kittyId: 'kitty-empty',
+          );
+      expect(selectedSummary.hasActivity, isFalse);
+      expect(selectedSummary.netPayablePaise, 0);
+      expect(selectedSummary.paidPaise, 0);
+      expect(selectedSummary.outstandingPaise, 0);
+      expect(selectedSummary.payoutPaise, 0);
 
       final passbook = await StatementService(
         database,
